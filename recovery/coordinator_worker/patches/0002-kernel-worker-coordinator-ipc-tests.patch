@@ -1,12 +1,12 @@
 --- a/test_pke_kernel_worker.py
 +++ b/test_pke_kernel_worker.py
-@@ -26,7 +26,7 @@
+@@ -26,4 +26,4 @@
  from pke_ed25519_evidence import Ed25519EvidenceVerifier
  from pke_repository_service import PKERepositoryFacade
  from pke_data_service import PKEDataService, ServicePolicy
 -from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task
 +from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task, serve_tasks, _authorized_peer_uid
-@@ -191,5 +191,92 @@
+@@ -191,2 +191,92 @@
          self.assertEqual(proc.stdout, b"")
  
 +    def test_coordinator_uid_allowlist_is_exact_and_does_not_allow_group_peers(self):
