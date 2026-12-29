@@ -28,6 +28,6 @@ The patch is intended for the exact archive provenance recorded in `ARCHIVE_PROV
 - Same operation ID + same request hash returns the exact stored response.
 - Same operation ID + changed operation or request hash fails closed.
 - A fresh transport request ID is used on retry so the Data Service's transport journal does not block repository-level receipt reconciliation.
-- Candidate version and receipt insertions are committed together under `BEGIN IMMEDIATE`.
+- Candidate version and receipt insertions are committed together under `BEGIN IMMEDIATE`; each receipt transaction explicitly sets SQLite `synchronous=FULL` on the write connection.
 
 This closes the Candidate Store / transport response-loss window for candidate create and merge when the retry retains the original operation ID and semantic payload. Coordinator/worker clients use fresh transport request IDs on retry so a stale Data Service `pending` row does not prevent the repository receipt from being consulted. It does not make the entire multi-service workflow exactly-once, nor does it establish target-host durability, MAC confinement, or production readiness. Local overlay validation currently covers atomic replay, payload collision, fresh evidence signatures, concurrent duplicates, repository reopen, and the three-UID end-to-end retry.
