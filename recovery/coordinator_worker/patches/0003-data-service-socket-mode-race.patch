@@ -1,0 +1,24 @@
+diff --git a/test_pke_data_service.py b/test_pke_data_service.py
+index 8705ed7..9832df9 100644
+--- a/test_pke_data_service.py
++++ b/test_pke_data_service.py
+@@ -156,10 +156,17 @@ class DataServiceTests(unittest.TestCase):
+   svc=PKEDataService(policy,{"read_status":self.handler})
+   thread=threading.Thread(target=svc.serve_forever,daemon=True); thread.start()
+   try:
++   info=None
+    for _ in range(100):
+-    if os.path.exists(group_path): break
++    try:
++     candidate=os.stat(group_path)
++     if candidate.st_gid==os.getgid() and stat.S_IMODE(candidate.st_mode)==0o660:
++      info=candidate
++      break
++    except FileNotFoundError:
++     pass
+     time.sleep(.01)
+-   info=os.stat(group_path)
++   self.assertIsNotNone(info)
+    self.assertEqual(info.st_gid,os.getgid())
+    self.assertEqual(stat.S_IMODE(info.st_mode),0o660)
+   finally:
