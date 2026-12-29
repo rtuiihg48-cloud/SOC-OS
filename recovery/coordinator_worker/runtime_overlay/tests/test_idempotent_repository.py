@@ -77,6 +77,20 @@ class IdempotentRepositoryTests(unittest.TestCase):
         self.assertEqual(first, self.create("kernel-a", "task-1:candidate-a"))
         self.assertEqual(len(self.store.history("fact")), 1)
 
+    def test_operation_receipts_are_append_only(self):
+        self.create("kernel-a", "append-only:candidate-a")
+        with sqlite3.connect(self.store.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "UPDATE pke_operation_receipts SET response_json='{}' WHERE operation_id=?",
+                    ("append-only:candidate-a",),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "DELETE FROM pke_operation_receipts WHERE operation_id=?",
+                    ("append-only:candidate-a",),
+                )
+
     def test_create_retry_accepts_fresh_signature_for_same_operation(self):
         first = self.create("kernel-a", "task-fresh-signature:candidate-a")
         content, provenance = {"claim": "stable fact"}, {"origin": "kernel-a"}
