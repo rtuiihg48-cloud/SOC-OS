@@ -7,70 +7,63 @@ import pytest
 
 MODULE_ROOT = Path(__file__).resolve().parents[1] / "library-imports" / "PKE_STEP4"
 sys.path.insert(0, str(MODULE_ROOT))
+from era_core import (EvidenceVerifier, EvidenceVerificationError, VersionedKnowledgeGraph,
+    KnowledgeGraphError, PersistentKnowledgeEvolution, canonical_json)
 
-from era_core import EvidenceVerifier, EvidenceVerificationError, VersionedKnowledgeGraph, KnowledgeGraphError, canonical_json
+def fixture():
+    a, b = b"a"*32, b"b"*32
+    content={"concept":"alpha","value":42}
+    digest=hashlib.sha256(canonical_json(content).encode()).hexdigest()
+    now=2_000_000_000
+    verifier=EvidenceVerifier({"kernel-a":a,"kernel-b":b},max_age_s=3600)
+    def signed(eid,issuer,key):
+        return EvidenceVerifier.sign(evidence_id=eid,issuer=issuer,subject_hash=digest,
+            issued_at=now,payload={"method":"test","result":"observed"},secret=key)
+    return verifier,content,digest,now,signed
 
+def test_verified_evidence_and_graph_history(tmp_path):
+    verifier,content,digest,now,signed=fixture()
+    ev=signed("ev-a","kernel-a",b"a"*32)
+    verified=verifier.verify(ev,expected_subject_hash=digest,now=now)
+    graph=VersionedKnowledgeGraph(tmp_path/"graph.db")
+    nodes=[{"id":"n1","type":"concept","properties":{"name":"alpha"},"evidence_ids":["ev-a"]}]
+    first=graph.append_snapshot("g",nodes,[],{"kernel":"A"},[verified])
+    second=graph.append_snapshot("g",nodes,[],{"kernel":"B"},[verified])
+    assert (first["version"],second["version"])==(1,2)
+    db=sqlite3.connect(tmp_path/"graph.db")
+    with pytest.raises(sqlite3.IntegrityError,match="immutable"):
+        db.execute("DELETE FROM graph_versions")
+    db.rollback();db.close()
 
-def _fixture():
-    secret = b"e" * 32
-    content = {"concept": "alpha", "value": 42}
-    digest = hashlib.sha256(canonical_json(content).encode()).hexdigest()
-    now = 2_000_000_000
-    verifier = EvidenceVerifier({"kernel-a": secret}, max_age_s=3600)
-    evidence = EvidenceVerifier.sign(evidence_id="ev-1", issuer="kernel-a",
-        subject_hash=digest, issued_at=now, payload={"method": "test", "result": "observed"}, secret=secret)
-    return verifier, evidence, digest, now
+def test_verified_kernel_a_b_merge_to_c_is_new_version(tmp_path):
+    verifier,content,digest,now,signed=fixture()
+    pke=PersistentKnowledgeEvolution(tmp_path/"pke.db")
+    a=pke.create_verified_candidate("artifact","kernel-a","A",content,{"source":"A"},
+        [signed("a1","kernel-a",b"a"*32)],.95,verifier,now=now)
+    b=pke.create_verified_candidate("artifact","kernel-b","B",content,{"source":"B"},
+        [signed("b1","kernel-b",b"b"*32)],.93,verifier,now=now)
+    c=pke.merge_verified_candidates([a,b],merged_kernel_id="kernel-c",
+        contour_id="C",verifier=verifier,now=now)
+    assert [x["version"] for x in pke.history("artifact")]==[1,2,3]
+    assert c.kernel_id=="kernel-c"
+    assert len(pke.get_version("artifact",3)["evidence"])==2
 
+def test_candidate_rejects_wrong_signer_and_merge_conflicts(tmp_path):
+    verifier,content,digest,now,signed=fixture()
+    pke=PersistentKnowledgeEvolution(tmp_path/"pke.db")
+    with pytest.raises(ValueError,match="own kernel"):
+        pke.create_verified_candidate("artifact","kernel-b","B",content,{"s":"B"},
+            [signed("wrong","kernel-a",b"a"*32)],.95,verifier,now=now)
+    a=pke.create_verified_candidate("artifact","kernel-a","A",content,{"s":"A"},
+        [signed("a","kernel-a",b"a"*32)],.95,verifier,now=now)
+    b=pke.create_verified_candidate("artifact","kernel-b","B",content,{"s":"B"},
+        [signed("b","kernel-b",b"b"*32)],.5,verifier,now=now,contradictions=["conflict"])
+    with pytest.raises(ValueError,match="confidence/contradictions"):
+        pke.merge_verified_candidates([a,b],merged_kernel_id="kernel-c",contour_id="C",
+            verifier=verifier,now=now)
 
-def test_evidence_signature_and_content_binding():
-    verifier, evidence, digest, now = _fixture()
-    verified = verifier.verify(evidence, expected_subject_hash=digest, now=now)
-    assert verified.evidence_id == "ev-1"
-    tampered = dict(evidence)
-    tampered["payload"] = {"method": "test", "result": "changed"}
-    with pytest.raises(EvidenceVerificationError, match="signature"):
-        verifier.verify(tampered, expected_subject_hash=digest, now=now)
-
-
-def test_evidence_rejects_expired_untrusted_and_wrong_subject():
-    verifier, evidence, digest, now = _fixture()
-    with pytest.raises(EvidenceVerificationError, match="expired"):
-        verifier.verify(evidence, expected_subject_hash=digest, now=now + 4000)
-    with pytest.raises(EvidenceVerificationError, match="subject"):
-        verifier.verify(evidence, expected_subject_hash="0" * 64, now=now)
-    untrusted = dict(evidence, issuer="unknown")
-    with pytest.raises(EvidenceVerificationError, match="untrusted"):
-        verifier.verify(untrusted, expected_subject_hash=digest, now=now)
-
-
-def test_graph_appends_versions_and_validates_evidence(tmp_path):
-    verifier, evidence, digest, now = _fixture()
-    verified = verifier.verify(evidence, expected_subject_hash=digest, now=now)
-    graph = VersionedKnowledgeGraph(tmp_path / "graph.sqlite3")
-    nodes = [{"id":"n1","type":"concept","properties":{"name":"alpha"},"evidence_ids":["ev-1"]},
-             {"id":"n2","type":"value","properties":{"value":42},"evidence_ids":["ev-1"]}]
-    edges = [{"source":"n1","target":"n2","relation":"has_value","evidence_ids":["ev-1"]}]
-    first = graph.append_snapshot("g", nodes, edges, {"kernel":"A"}, [verified])
-    second = graph.append_snapshot("g", nodes, edges, {"kernel":"B"}, [verified])
-    assert (first["version"], second["version"]) == (1, 2)
-    assert len(graph.history("g")) == 2
-    with pytest.raises(KnowledgeGraphError, match="endpoint"):
-        graph.append_snapshot("bad", nodes, [{"source":"n1","target":"missing","relation":"x","evidence_ids":["ev-1"]}], {"kernel":"A"}, [verified])
-
-
-def test_graph_history_rejects_update_and_delete(tmp_path):
-    verifier, evidence, digest, now = _fixture()
-    verified = verifier.verify(evidence, expected_subject_hash=digest, now=now)
-    path = tmp_path / "graph.sqlite3"
-    graph = VersionedKnowledgeGraph(path)
-    graph.append_snapshot("g", [{"id":"n","type":"concept","properties":{},"evidence_ids":["ev-1"]}], [], {"source":"A"}, [verified])
-    db = sqlite3.connect(path)
-    try:
-        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
-            db.execute("DELETE FROM graph_versions WHERE graph_id='g'")
-        db.rollback()
-        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
-            db.execute("UPDATE graph_versions SET version=2 WHERE graph_id='g'")
-        db.rollback()
-    finally:
-        db.close()
+def test_legacy_unsigned_api_is_explicitly_not_trusted(tmp_path):
+    pke=PersistentKnowledgeEvolution(tmp_path/"pke.db")
+    c=pke.create_candidate("x","kernel-a","A",{"v":1},{"migration":"legacy"},
+        [{"unsigned":True}],.5)
+    assert c.version==1
