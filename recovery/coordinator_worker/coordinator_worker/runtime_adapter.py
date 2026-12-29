@@ -4,6 +4,8 @@ from typing import Any, Callable
 from .journal import TaskJournal, TaskRecord, TaskState
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$")
+MAX_TASK_BYTES = 48 * 1024
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REQUIRED = {"artifact_id", "content", "provenance", "confidence", "kernel_a_contour_id",
              "kernel_b_contour_id", "merged_contour_id", "min_confidence", "graph_id", "nodes", "edges"}
 
@@ -50,7 +52,8 @@ class PKECoordinatorRuntime:
                 raise ValueError(f"{k} must be finite and in [0,1]")
         if p["confidence"]<p["min_confidence"]: raise ValueError("confidence is below merge threshold")
         if not isinstance(p["nodes"],list) or not isinstance(p["edges"],list): raise ValueError("nodes and edges must be arrays")
-        json.dumps(p,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
+        encoded=json.dumps(p,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
+        if len(encoded)>MAX_TASK_BYTES: raise ValueError("task payload exceeds the 48 KiB Coordinator ingress budget")
 
     def _advance(self,rec,state,detail=None):
         return self.journal.transition(rec.task_id,rec.version,state,self.actor_uid,detail=detail)
@@ -110,7 +113,10 @@ class PKECoordinatorRuntime:
                 result=self._operation(task_id,f"pke-candidate:{worker_task['task_id']}",
                     "kernel:create_candidate",worker_task,lambda:self._worker(kernel,worker_task))
                 candidate=result.get("candidate") if isinstance(result,dict) else None
-                if not isinstance(candidate,dict) or candidate.get("kernel_id")!=kernel or candidate.get("artifact_id")!=payload["artifact_id"]:
+                if (not isinstance(candidate,dict) or candidate.get("kernel_id")!=kernel
+                        or candidate.get("artifact_id")!=payload["artifact_id"]
+                        or isinstance(candidate.get("version"),bool)
+                        or not isinstance(candidate.get("version"),int) or candidate["version"]<1):
                     raise CoordinatorRuntimeError(f"{kernel} returned an invalid candidate response")
                 candidates[kernel]=candidate
             rec=self._advance(rec,TaskState.EVIDENCE_PENDING,{"candidate_versions":{k:v["version"] for k,v in candidates.items()}})
@@ -121,11 +127,17 @@ class PKECoordinatorRuntime:
                 "merged_kernel_id":"kernel-ab","contour_id":payload["merged_contour_id"],"min_confidence":payload["min_confidence"]}
             merged=self._operation(task_id,merge_payload["operation_id"],"data:merge_verified_candidates",
                 merge_payload,lambda:self._data(task_id,"merge_verified_candidates",merge_payload,"merge"))
+            if (not isinstance(merged,dict) or merged.get("artifact_id")!=payload["artifact_id"]
+                    or isinstance(merged.get("version"),bool) or not isinstance(merged.get("version"),int)
+                    or merged["version"]<1):
+                raise CoordinatorRuntimeError("Data Service returned an invalid merged-candidate reference")
             ref={"artifact_id":payload["artifact_id"],"version":merged["version"]}
             stored=self._operation(task_id,f"pke-read-merged:{task_id}","data:read_candidate",ref,
                 lambda:self._data(task_id,"read_candidate",ref,"read-merged"))
-            candidate_hash=stored.get("content_hash")
-            if not isinstance(candidate_hash,str) or not re.fullmatch(r"[0-9a-f]{64}",candidate_hash):
+            candidate_hash=stored.get("content_hash") if isinstance(stored,dict) else None
+            if (not isinstance(stored,dict) or stored.get("artifact_id")!=payload["artifact_id"]
+                    or stored.get("version")!=ref["version"] or not isinstance(candidate_hash,str)
+                    or not _SHA256.fullmatch(candidate_hash)):
                 raise CoordinatorRuntimeError("merged candidate has no valid content hash")
             provenance={"candidate_ref":ref,"candidate_content_hash":candidate_hash,"method":"dual-kernel-confirmation"}
             operation_id=f"pke-{task_id}"
@@ -138,7 +150,11 @@ class PKECoordinatorRuntime:
                     "provenance":provenance,"evidence_ids":evidence_ids}
                 att=self._operation(task_id,f"pke-attest:{task_id}:{kernel}","kernel:attest_graph",
                     worker_task,lambda:self._worker(kernel,worker_task))
-                if not isinstance(att,dict) or not isinstance(att.get("evidence"),dict) or not isinstance(att.get("subject_hash"),str):
+                evidence=att.get("evidence") if isinstance(att,dict) else None
+                if (not isinstance(evidence,dict) or evidence.get("issuer")!=kernel
+                        or evidence.get("evidence_id")!=evidence_ids[kernel]
+                        or not isinstance(att.get("subject_hash"),str)
+                        or not _SHA256.fullmatch(att["subject_hash"])):
                     raise CoordinatorRuntimeError(f"{kernel} returned an invalid graph attestation")
                 if subject_hash is not None and att["subject_hash"]!=subject_hash:
                     raise CoordinatorRuntimeError("kernel graph attestations do not bind the same subject")
