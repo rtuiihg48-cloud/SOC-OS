@@ -54,6 +54,7 @@ describe("audit chain database integration", () => {
       role_is_superuser: false, role_owns_audit_records: false, role_owns_audit_chain_heads: false,
       can_select_audit_records: true, can_insert_audit_records: true,
       can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: false,
+      can_delete_audit_chain_heads: false, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
       can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
       can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: false,
     };
@@ -62,12 +63,28 @@ describe("audit chain database integration", () => {
       failures: expect.arrayContaining(["API database role cannot UPDATE audit_chain_heads"]),
     });
   });
+  it("rejects destructive privileges on audit chain heads", () => {
+    const role = {
+      audit_records_exists: true, audit_chain_heads_exists: true, immutable_trigger_exists: true,
+      role_is_superuser: false, role_owns_audit_records: false, role_owns_audit_chain_heads: false,
+      can_select_audit_records: true, can_insert_audit_records: true,
+      can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: true,
+      can_delete_audit_chain_heads: true, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
+      can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
+      can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: false,
+    };
+    expect(assessAuditReadiness(role)).toMatchObject({
+      ready: false,
+      failures: expect.arrayContaining(["API database role can DELETE audit_chain_heads"]),
+    });
+  });
   it("rejects a role contract with effective audit-record TRIGGER privilege", () => {
     const role = {
       audit_records_exists: true, audit_chain_heads_exists: true, immutable_trigger_exists: true,
       role_is_superuser: false, role_owns_audit_records: false, role_owns_audit_chain_heads: false,
       can_select_audit_records: true, can_insert_audit_records: true,
       can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: true,
+      can_delete_audit_chain_heads: false, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
       can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
       can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: true,
     };
