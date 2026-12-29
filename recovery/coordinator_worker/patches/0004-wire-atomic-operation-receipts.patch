@@ -104,7 +104,8 @@ index e0e2e14..2a4f069 100644
  from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task
  
 @@ -38,7 +38,7 @@ class KernelWorkerRuntimeTests(unittest.TestCase):
-         self.public = Ed25519PrivateKey.generate()
+         self.private = Ed25519PrivateKey.generate()
+         self.public = self.private.public_key()
          self.verifier = Ed25519EvidenceVerifier({"kernel-a": self.public}, max_age_s=3600)
          self.store = PersistentKnowledgeEvolution(self.root / "candidate.sqlite")
 -        self.repo = PKERepositoryFacade(self.store, self.verifier)
