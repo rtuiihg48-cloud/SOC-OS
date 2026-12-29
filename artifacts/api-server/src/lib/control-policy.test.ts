@@ -10,6 +10,26 @@ describe("security control plane", () => {
     expect(authorize(admin, "events:ingest", { type: "event", id: "1" }, 7).allowed).toBe(true);
     expect(authorize(admin, "events:ingest", { type: "event", id: "1" }, 8).reasonCode).toBe("TENANT_SCOPE_MISMATCH");
   });
+  it("keeps analyst privileges read-oriented and denies privileged operations", () => {
+    const analyst: Principal = {
+      ...admin,
+      roles: ["ANALYST"],
+      capabilities: capabilitiesForRoles(["ANALYST"]),
+    };
+    expect(authorize(analyst, "events:read", { type: "route", id: "/events" }, 7).allowed).toBe(true);
+    for (const action of [
+      "execution:retry",
+      "execution:recover",
+      "execution:dlq:operate",
+      "quarantine:approve",
+      "self_healing:apply",
+      "rules:write",
+      "virus:write",
+      "testing:run",
+    ] as const) {
+      expect(authorize(analyst, action, { type: "route", id: "/restricted" }, 7).allowed).toBe(false);
+    }
+  });
   it("resolves a tenant scope only for exactly one membership", () => {
     const request = (tenantIds: number[]) => ({
       principal: { ...admin, tenantIds },
