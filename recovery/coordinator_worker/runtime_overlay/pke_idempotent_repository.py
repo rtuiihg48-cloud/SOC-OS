@@ -38,6 +38,7 @@ class PKEIdempotentRepositoryFacade:
         self._verifier = verifier
         # Additive operational metadata in the SAME database as candidate rows.
         with closing(store._connect()) as db, db:
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS pke_operation_receipts (
                     operation_id TEXT PRIMARY KEY,
@@ -123,6 +124,7 @@ class PKEIdempotentRepositoryFacade:
         # Receipt lookup, version allocation, candidate insert and receipt insert
         # are serialized by one BEGIN IMMEDIATE transaction.
         with closing(self._store._connect()) as db:
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             cached = self._lookup_receipt(
                 db, operation_id, "create_verified_candidate", request_hash
