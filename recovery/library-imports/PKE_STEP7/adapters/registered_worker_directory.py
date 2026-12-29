@@ -46,13 +46,13 @@ class RegisteredWorkerDirectory:
     @staticmethod
     def registration_proof(worker_id,kernel_id,tenant_id,secret: bytes) -> str:
         body=_canonical({"worker_id":worker_id,"kernel_id":kernel_id,"tenant_id":tenant_id})
-        return hmac.new(secret,b"PKE7-REGISTER\\0"+body,hashlib.sha256).hexdigest()
+        return hmac.new(secret,b"PKE7-REGISTER\x00"+body,hashlib.sha256).hexdigest()
 
     @staticmethod
     def execution_proof(worker_id,kernel_id,tenant_id,task_id,secret: bytes) -> str:
         body=_canonical({"worker_id":worker_id,"kernel_id":kernel_id,
                          "tenant_id":tenant_id,"task_id":task_id})
-        return hmac.new(secret,b"PKE7-EXECUTE\\0"+body,hashlib.sha256).hexdigest()
+        return hmac.new(secret,b"PKE7-EXECUTE\x00"+body,hashlib.sha256).hexdigest()
 
     def register(self,worker_id,kernel_id,tenant_id,secret: bytes,proof: str) -> None:
         if not all((worker_id,kernel_id,tenant_id)):
