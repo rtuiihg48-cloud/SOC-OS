@@ -51,11 +51,21 @@ class TaskJournal:
               request_hash TEXT NOT NULL,
               status TEXT NOT NULL CHECK(status IN ('PENDING','COMPLETED')),
               result_json TEXT,
+              CHECK((status='PENDING' AND result_json IS NULL) OR (status='COMPLETED' AND result_json IS NOT NULL)),
               created_at REAL NOT NULL,
               updated_at REAL NOT NULL,
               PRIMARY KEY(task_id,operation_id)
             );
             CREATE INDEX IF NOT EXISTS task_operations_status_idx ON task_operations(task_id,status);
+            CREATE TRIGGER IF NOT EXISTS task_operations_identity_immutable
+              BEFORE UPDATE OF task_id,operation_id,operation,request_hash,created_at ON task_operations
+              BEGIN SELECT RAISE(ABORT,'operation identity is immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS task_operations_result_immutable
+              BEFORE UPDATE ON task_operations WHEN OLD.status='COMPLETED'
+              BEGIN SELECT RAISE(ABORT,'completed operation receipt is immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS task_operations_no_delete
+              BEFORE DELETE ON task_operations
+              BEGIN SELECT RAISE(ABORT,'operation receipts are append only'); END;
             CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON task_events BEGIN SELECT RAISE(ABORT,'append only'); END;
             CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON task_events BEGIN SELECT RAISE(ABORT,'append only'); END;
             CREATE TRIGGER IF NOT EXISTS input_immutable BEFORE UPDATE OF task_id,payload_hash,payload_json,created_at ON tasks BEGIN SELECT RAISE(ABORT,'immutable task input'); END;
