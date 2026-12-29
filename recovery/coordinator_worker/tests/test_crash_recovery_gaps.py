@@ -37,8 +37,8 @@ def _runtime(tmp_path, data_call, counters):
     ), journal
 
 
-def test_lost_merge_response_replay_repeats_committed_side_effect(tmp_path):
-    """Reproduces the current gap: store commit succeeds, response is lost, retry merges again."""
+def test_transport_without_dedup_repeats_committed_side_effect(tmp_path):
+    """Shows why the handler needs store-level receipts when transport deduplication is absent or bypassed."""
     counters = {"candidate_creates": 0, "merges": 0, "lost_once": True}
 
     def data_call(sock, op, payload, request_id):
@@ -63,13 +63,13 @@ def test_lost_merge_response_replay_repeats_committed_side_effect(tmp_path):
 
     result = runtime.execute("fault-merge-response", PAYLOAD)
     assert result.state == TaskState.VERIFIED
-    # This passing assertion documents the defect, not desired production behavior.
+    # Injected transport deliberately has no Data Service request journal; this is not the real same-ID retry path.
     assert counters["merges"] == 2
     assert counters["candidate_creates"] == 4
 
 
-def test_merge_response_before_coordinator_progress_commit_is_replayed(tmp_path):
-    """Reproduces duplicate merge when response arrives but next Coordinator step fails."""
+def test_transport_without_operation_receipt_repeats_merge_after_checkpoint_failure(tmp_path):
+    """Demonstrates that Coordinator progress alone cannot make a non-idempotent handler safe."""
     counters = {"candidate_creates": 0, "merges": 0, "fail_read_once": True}
 
     def data_call(sock, op, payload, request_id):
