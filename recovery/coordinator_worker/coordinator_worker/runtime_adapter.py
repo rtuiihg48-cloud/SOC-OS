@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, math, re
+import json, math, re, uuid
 from typing import Any, Callable
 from .journal import TaskJournal, TaskRecord, TaskState
 
@@ -55,7 +55,7 @@ class PKECoordinatorRuntime:
     def _advance(self,rec,state,detail=None):
         return self.journal.transition(rec.task_id,rec.version,state,self.actor_uid,detail=detail)
     def _data(self,task_id,op,payload,suffix):
-        return self.data_call(self.data_socket,op,payload,f"coord-{task_id}-{suffix}")
+        return self.data_call(self.data_socket,op,payload,f"coord-{task_id}-{suffix}-{uuid.uuid4().hex}")
     def _worker(self,kernel,task):
         return self.worker_submit(self.kernel_sockets[kernel],task)
 
