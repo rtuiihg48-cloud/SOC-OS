@@ -1,14 +1,20 @@
+diff --git a/test_pke_kernel_worker.py b/test_pke_kernel_worker.py
+index e0e2e14..e57cfa8 100644
 --- a/test_pke_kernel_worker.py
 +++ b/test_pke_kernel_worker.py
-@@ -26,4 +26,4 @@
+@@ -26,7 +26,7 @@ from era_core.persistent_knowledge_evolution import PersistentKnowledgeEvolution
  from pke_ed25519_evidence import Ed25519EvidenceVerifier
  from pke_repository_service import PKERepositoryFacade
  from pke_data_service import PKEDataService, ServicePolicy
 -from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task
 +from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task, serve_tasks, _authorized_peer_uid
-@@ -191,2 +191,92 @@
+
+
+ class KernelWorkerRuntimeTests(unittest.TestCase):
+@@ -190,6 +190,96 @@ class KernelWorkerRuntimeTests(unittest.TestCase):
+         self.assertNotEqual(proc.returncode, 0)
          self.assertEqual(proc.stdout, b"")
- 
+
 +    def test_coordinator_uid_allowlist_is_exact_and_does_not_allow_group_peers(self):
 +        worker_uid = os.geteuid()
 +        coordinator_uid = worker_uid + 10001
@@ -73,7 +79,7 @@
 +            stop.set()
 +            thread.join(3)
 +            worker_module.execute_task = original_execute
-+
+
 +    def test_coordinator_bridge_socket_is_group_scoped(self):
 +        if os.geteuid() != 0:
 +            self.skipTest("socket group ownership test requires root in isolated test container")
@@ -99,3 +105,6 @@
 +            stop.set()
 +            thread.join(3)
 +        self.assertFalse(task_socket.exists())
+
+ if __name__ == "__main__":
+     unittest.main()
