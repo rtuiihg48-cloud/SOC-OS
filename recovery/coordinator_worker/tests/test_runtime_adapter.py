@@ -83,3 +83,16 @@ def test_recovery_reuses_completed_candidate_receipts(tmp_path):
     assert result.state==TaskState.VERIFIED
     assert counts=={"candidate":2,"attest":2,"merge":2}
     assert journal.get_operation("task-recovery","pke-merge:task-recovery")["status"]=="COMPLETED"
+
+
+def test_invalid_persisted_ingress_task_is_terminally_rejected(tmp_path):
+    journal = TaskJournal(tmp_path / "journal.sqlite")
+    journal.submit("invalid-task", {"unexpected": True}, 61003)
+    runtime = PKECoordinatorRuntime(
+        journal, actor_uid=61003, data_socket="/run/data.sock",
+        kernel_a_socket="/run/a.sock", kernel_b_socket="/run/b.sock",
+        worker_submit=lambda *_: {}, data_call=lambda *_: {},
+    )
+    with pytest.raises(ValueError):
+        runtime.execute("invalid-task", {"unexpected": True})
+    assert journal.get("invalid-task").state == TaskState.REJECTED
