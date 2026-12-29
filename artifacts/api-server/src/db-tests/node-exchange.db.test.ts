@@ -37,6 +37,14 @@ describe("Node Exchange key lifecycle database invariants", () => {
       [tenantId],
     );
 
+    await client.query("UPDATE node_exchange_nodes SET last_sender_sequence=8 WHERE tenant_id=$1 AND node_id='NODE-A' AND key_version=1", [tenantId]);
+    await client.query("SAVEPOINT sender_sequence_rollback");
+    await expect(client.query(
+      "UPDATE node_exchange_nodes SET last_sender_sequence=7 WHERE tenant_id=$1 AND node_id='NODE-A' AND key_version=1",
+      [tenantId],
+    )).rejects.toMatchObject({ code: "55000" });
+    await client.query("ROLLBACK TO SAVEPOINT sender_sequence_rollback");
+
     await client.query("SAVEPOINT old_key_reactivation");
     await expect(client.query(
       "UPDATE node_exchange_nodes SET status='ACTIVE' WHERE tenant_id=$1 AND node_id='NODE-A' AND key_version=1",
