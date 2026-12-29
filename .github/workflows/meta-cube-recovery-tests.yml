@@ -26,6 +26,9 @@ jobs:
       - name: Install isolated test dependencies
         run: python -m pip install -r recovery/python-test-requirements.txt
 
+      - name: Run recovered HYDRA module tests
+        run: python -m pytest -q recovery/tests
+
       - name: Run META-CUBE service tests without Replit or PostgreSQL
         working-directory: services/meta-cube
         env:
