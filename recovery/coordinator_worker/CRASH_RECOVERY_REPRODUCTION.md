@@ -7,7 +7,7 @@ Status: deterministic injected-transport tests committed; CI execution pending. 
 
 The initial adapter revision did not persist per-operation progress. The current branch now has a Coordinator `task_operations` ledger that stores operation intent and exact completed results. On recovery it still re-enters the orchestration sequence, but completed worker and Data Service steps are served from the local ledger rather than re-dispatched. A PENDING operation is retried with the same stable operation ID.
 
-The current adapter uses deterministic Data Service request IDs such as `coord-<task>-merge`, but a transport request ID is not a candidate-store transaction receipt. The Data Service request journal and Candidate Store commit separately. A lost response after a Candidate Store commit can therefore leave the effect committed while the Coordinator has no durable result.
+The adapter now uses fresh Data Service transport request IDs per attempt and stable repository operation IDs. The Coordinator journal stores a PENDING operation before dispatch and the exact response after it returns. If the response is lost, the Coordinator operation remains PENDING and is retried with the same operation ID; the Candidate Store receipt must return the already-committed result.
 
 ## Reproductions added
 
