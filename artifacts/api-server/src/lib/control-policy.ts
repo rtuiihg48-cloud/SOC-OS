@@ -2,7 +2,7 @@ export const CAPABILITIES = [
   "events:read", "events:ingest", "events:status:update", "traffic:read", "agent:observe",
   "execution:read", "execution:submit", "execution:retry", "execution:recover", "execution:dlq:operate",
   "quarantine:read", "quarantine:approve", "self_healing:preview", "self_healing:apply", "audit:read", "audit:verify",
-  "rules:read", "rules:write", "tenants:read", "tenants:write", "dashboard:read",
+  "rules:read", "rules:write", "tenants:read", "tenants:write", "tenants:provision", "dashboard:read",
   "virus:read", "virus:write", "testing:run", "voice:use", "strategy:global:read",
   "node-exchange:submit", "node-exchange:read", "node-exchange:verify", "node-exchange:admin",
 ] as const;
