@@ -188,7 +188,8 @@ class IdempotentRepositoryTests(unittest.TestCase):
             self.facade.merge_verified_candidates(
                 self.merge_payload("tamper:merge", a, b)
             )
-        self.assertEqual(len(self.store.history("fact")), 2)
+        with sqlite3.connect(self.store.path) as db:
+            assert db.execute("SELECT COUNT(*) FROM knowledge_versions WHERE artifact_id='fact'").fetchone()[0] == 2
 
     def test_new_operation_id_is_a_distinct_intent(self):
         a = self.create("kernel-a", "task-4:candidate-a")
