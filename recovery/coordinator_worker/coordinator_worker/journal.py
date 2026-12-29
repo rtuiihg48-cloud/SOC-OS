@@ -44,6 +44,18 @@ class TaskJournal:
             CREATE TABLE IF NOT EXISTS tasks(task_id TEXT PRIMARY KEY,payload_hash TEXT NOT NULL,payload_json TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL,version INTEGER NOT NULL,result_json TEXT,error TEXT);
             CREATE TABLE IF NOT EXISTS task_events(event_id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL REFERENCES tasks(task_id),from_state TEXT,to_state TEXT NOT NULL,at REAL NOT NULL,actor_uid INTEGER NOT NULL,detail_json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS events_task_idx ON task_events(task_id,event_id);
+            CREATE TABLE IF NOT EXISTS task_operations(
+              task_id TEXT NOT NULL REFERENCES tasks(task_id),
+              operation_id TEXT NOT NULL,
+              operation TEXT NOT NULL,
+              request_hash TEXT NOT NULL,
+              status TEXT NOT NULL CHECK(status IN ('PENDING','COMPLETED')),
+              result_json TEXT,
+              created_at REAL NOT NULL,
+              updated_at REAL NOT NULL,
+              PRIMARY KEY(task_id,operation_id)
+            );
+            CREATE INDEX IF NOT EXISTS task_operations_status_idx ON task_operations(task_id,status);
             CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON task_events BEGIN SELECT RAISE(ABORT,'append only'); END;
             CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON task_events BEGIN SELECT RAISE(ABORT,'append only'); END;
             CREATE TRIGGER IF NOT EXISTS input_immutable BEFORE UPDATE OF task_id,payload_hash,payload_json,created_at ON tasks BEGIN SELECT RAISE(ABORT,'immutable task input'); END;
@@ -90,3 +102,58 @@ class TaskJournal:
         with closing(self._db()) as db:
             rows=db.execute(f"SELECT * FROM tasks WHERE state NOT IN ({marks}) ORDER BY created_at LIMIT ?",(*states,limit)).fetchall()
             return [self._record(x) for x in rows]
+
+    def begin_operation(self, task_id, operation_id, operation, request):
+        """Durably register an external operation before dispatch; return its receipt."""
+        if not all(isinstance(x,str) and 1<=len(x)<=256 for x in (task_id,operation_id,operation)):
+            raise ValueError("invalid operation identity")
+        if not isinstance(request,dict):
+            raise ValueError("operation request must be an object")
+        body=self._json(request); digest=hashlib.sha256(body.encode()).hexdigest(); now=time.time()
+        with closing(self._db()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM task_operations WHERE task_id=? AND operation_id=?",
+                           (task_id,operation_id)).fetchone()
+            if row:
+                if row["operation"]!=operation or row["request_hash"]!=digest:
+                    db.rollback(); raise TaskConflict("operation_id bound to different operation or request")
+                db.commit()
+                return {"task_id":task_id,"operation_id":operation_id,"operation":operation,
+                        "request_hash":digest,"status":row["status"],
+                        "result":json.loads(row["result_json"]) if row["result_json"] else None},False
+            if db.execute("SELECT 1 FROM tasks WHERE task_id=?",(task_id,)).fetchone() is None:
+                db.rollback(); raise KeyError(task_id)
+            db.execute("INSERT INTO task_operations VALUES(?,?,?,?,?,?,?,?)",
+                       (task_id,operation_id,operation,digest,"PENDING",None,now,now))
+            db.commit()
+            return {"task_id":task_id,"operation_id":operation_id,"operation":operation,
+                    "request_hash":digest,"status":"PENDING","result":None},True
+
+    def complete_operation(self, task_id, operation_id, result):
+        """Persist the exact external response before the workflow advances."""
+        if not isinstance(result,dict):
+            raise ValueError("operation result must be an object")
+        encoded=self._json(result); now=time.time()
+        with closing(self._db()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT status,result_json FROM task_operations WHERE task_id=? AND operation_id=?",
+                           (task_id,operation_id)).fetchone()
+            if row is None:
+                db.rollback(); raise KeyError((task_id,operation_id))
+            if row["status"]=="COMPLETED":
+                if row["result_json"]!=encoded:
+                    db.rollback(); raise TaskConflict("completed operation result is immutable")
+                db.commit(); return json.loads(row["result_json"])
+            db.execute("UPDATE task_operations SET status='COMPLETED',result_json=?,updated_at=? WHERE task_id=? AND operation_id=?",
+                       (encoded,now,task_id,operation_id))
+            db.commit()
+            return json.loads(encoded)
+
+    def get_operation(self, task_id, operation_id):
+        with closing(self._db()) as db:
+            row=db.execute("SELECT * FROM task_operations WHERE task_id=? AND operation_id=?",
+                           (task_id,operation_id)).fetchone()
+            if row is None: return None
+            return {"task_id":task_id,"operation_id":operation_id,"operation":row["operation"],
+                    "request_hash":row["request_hash"],"status":row["status"],
+                    "result":json.loads(row["result_json"]) if row["result_json"] else None}
