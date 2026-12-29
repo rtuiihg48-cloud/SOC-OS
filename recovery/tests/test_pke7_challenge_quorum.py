@@ -21,13 +21,13 @@ class Task:
         self.tenant_id=tenant_id; self.abi_version=1
 
 class Runtime:
-    def __init__(self,node_id,handler=None):
-        self.node_id=node_id; self.enabled=True
+    def __init__(self,node_id,handler=None,status="completed"):
+        self.node_id=node_id; self.enabled=True; self.status=status
         self.handlers={"compute":handler or (lambda p:{"answer":p["x"]*2})}
     def execute(self,task):
         output=self.handlers[task.task_type](dict(task.payload))
         raw=json.dumps(output,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()
-        return SimpleNamespace(task_id=task.task_id,node_id=self.node_id,status="completed",output=output,
+        return SimpleNamespace(task_id=task.task_id,node_id=self.node_id,status=self.status,output=output,
             output_hash=hashlib.sha256(raw).hexdigest(),elapsed_ms=1.0)
 
 class FakeARS:
@@ -41,13 +41,13 @@ class FakeARS:
         self.completed+=1
         return self.nodes[ids[0]].worker.execute(task)
 
-def setup(tmp_path,count=2,handlers=None):
+def setup(tmp_path,count=2,handlers=None,statuses=None):
     directory=ChallengeDirectory(tmp_path/"registry.db"); ars=FakeARS(); keys={}
     for i in range(count):
         wid=f"w{i}"; key=Ed25519PrivateKey.generate(); keys[wid]=key
         pub=pub_bytes(key); proof=key.sign(b"PKE_STEP7_REGISTER:"+wid.encode()+b":kernel-a:tenant-1")
         directory.register(wid,"kernel-a","tenant-1",pub,proof)
-        ars.register(wid,ChallengeAttestedWorker(Runtime(wid,(handlers or {}).get(wid)),key))
+        ars.register(wid,ChallengeAttestedWorker(Runtime(wid,(handlers or {}).get(wid),(statuses or {}).get(wid,"completed")),key))
     return directory,ars,keys
 
 def test_two_worker_same_task_quorum(tmp_path):
@@ -113,3 +113,15 @@ def test_registration_requires_proof_of_possession(tmp_path):
     key=Ed25519PrivateKey.generate(); pub=pub_bytes(key)
     with pytest.raises(PermissionError,match="proof-of-possession"):
         d.register("w0","kernel-a","tenant-1",pub,b"not-a-valid-proof")
+
+
+def test_non_completed_worker_result_rejected(tmp_path):
+    d,a,_=setup(tmp_path,statuses={"w1":"failed"})
+    with pytest.raises(PermissionError,match="identity or context mismatch"):
+        ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
+
+def test_disabled_worker_is_not_counted_toward_quorum(tmp_path):
+    d,a,_=setup(tmp_path)
+    a.nodes["w1"].worker.enabled=False
+    with pytest.raises(RuntimeError,match="insufficient"):
+        ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
