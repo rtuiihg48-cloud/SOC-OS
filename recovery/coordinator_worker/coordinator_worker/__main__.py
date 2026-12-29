@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import signal
 
 from .execution import CoordinatorExecutionService
@@ -35,7 +36,7 @@ def main(argv=None):
     journal = TaskJournal(args.journal)
     runtime = PKECoordinatorRuntime(
         journal,
-        actor_uid=__import__("os").geteuid(),
+        actor_uid=os.geteuid(),
         data_socket=args.data_socket,
         kernel_a_socket=args.kernel_a_socket,
         kernel_b_socket=args.kernel_b_socket,
