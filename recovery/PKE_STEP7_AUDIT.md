@@ -25,14 +25,20 @@ Each archive was extracted separately and its complete `step5/tests` suite run w
 
 The current `PKE_STEP4/era_core` directory contains reviewed adaptations/reconstructions, not byte-identical STEP7 imports. It provides evidence verification, versioned graph snapshots, candidate evolution, tenant-scoped memory and a local A/B/C orchestration adapter.
 
-Repository tests now cover:
+Repository recovery tests cover:
 - Evidence subject/signature validation and A/B-to-C versioned merge.
 - Quarantine on content, graph, confidence and contradiction disagreement.
 - Tenant-scoped idempotent event/result storage.
 - SQLite append-only triggers for knowledge and graph versions.
 - Rollback and retry behavior for interrupted SQLite transactions.
 
-The latest verified CI before the storage-integrity test addition was run #52569432948 on commit `0c7a4d4b80a2511a668c8e6d7e6bea0453637dda`, conclusion SUCCESS. The new storage-integrity test commit and CI trigger update must be validated by the subsequent run.
+## Latest GitHub Actions result
+
+Run [#52570127001](https://github.com/rtuiihg48-cloud/SOC-OS/actions/runs/52570127001), commit `27a017c8daf5c224461c9ca83af45aad95119ec1`, completed SUCCESS:
+- Recovery/PKE/HYDRA test suite: **34 passed**.
+- META-CUBE service suite: **22 passed, 2 skipped** (PostgreSQL integration tests skipped without a configured database).
+- Both workflow jobs passed.
+The subsequent `b61771c` commit changes documentation and adds push-triggered CI for future recovery-branch commits; the test result above validates the source and tests at `27a017c`, not the documentation-only follow-up commit.
 
 ## Secure execution integration — NOT COMPLETE
 
@@ -68,4 +74,4 @@ Even in the original archive test fixture, `VerifiedComputeLayer(min_distinct_wo
 
 ## Current status
 
-Archive-wide STEP5/STEP6/STEP7 tests are green as recorded above. PKE evolution, memory, orchestration and storage integrity tests are included in the recovery branch; the newest CI run is required to confirm the newly added tests. Secure execution remains incomplete pending versioned import of STEP7 dependencies and multi-worker identity/quorum hardening.
+Archive-wide STEP5/STEP6/STEP7 tests are green as recorded above. Recovery PKE evolution, memory, orchestration and storage-integrity tests are green in the latest test-bearing commit. Secure execution remains incomplete pending versioned import of STEP7 dependencies and multi-worker identity/quorum hardening.
