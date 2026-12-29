@@ -156,6 +156,15 @@ SELECT
   COALESCE((SELECT has_table_privilege(current_user, c.oid, 'UPDATE')
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_update_audit_chain_heads,
+  COALESCE((SELECT has_table_privilege(current_user, c.oid, 'DELETE')
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_delete_audit_chain_heads,
+  COALESCE((SELECT has_table_privilege(current_user, c.oid, 'TRUNCATE')
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_truncate_audit_chain_heads,
+  COALESCE((SELECT has_table_privilege(current_user, c.oid, 'TRIGGER')
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_trigger_audit_chain_heads,
   COALESCE(has_sequence_privilege(current_user, to_regclass('public.audit_records_id_seq'), 'USAGE'), false) AS can_use_audit_records_sequence,
   COALESCE(has_sequence_privilege(current_user, to_regclass('public.audit_records_id_seq'), 'SELECT'), false) AS can_select_audit_records_sequence,
   COALESCE((SELECT has_table_privilege(current_user, c.oid, 'UPDATE')
@@ -185,6 +194,9 @@ export function assessAuditReadiness(row: AuditReadinessRow) {
   if (!row.can_select_audit_chain_heads) failures.push("API database role cannot SELECT audit_chain_heads");
   if (!row.can_insert_audit_chain_heads) failures.push("API database role cannot INSERT audit_chain_heads");
   if (!row.can_update_audit_chain_heads) failures.push("API database role cannot UPDATE audit_chain_heads");
+  if (row.can_delete_audit_chain_heads) failures.push("API database role can DELETE audit_chain_heads");
+  if (row.can_truncate_audit_chain_heads) failures.push("API database role can TRUNCATE audit_chain_heads");
+  if (row.can_trigger_audit_chain_heads) failures.push("API database role can TRIGGER audit_chain_heads");
   if (!row.can_use_audit_records_sequence) failures.push("API database role cannot USAGE audit_records_id_seq");
   if (!row.can_select_audit_records_sequence) failures.push("API database role cannot SELECT audit_records_id_seq");
   if (row.can_update_audit_records) failures.push("API database role can UPDATE audit_records");
