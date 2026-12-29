@@ -45,6 +45,14 @@ BEGIN
     RAISE EXCEPTION 'revoked node exchange keys require revoked_at'
       USING ERRCODE = '55000';
   END IF;
+  IF NEW.status <> 'REVOKED' AND NEW.revoked_at IS NOT NULL THEN
+    RAISE EXCEPTION 'non-revoked node exchange keys cannot retain revoked_at'
+      USING ERRCODE = '55000';
+  END IF;
+  IF NEW.last_sender_sequence < OLD.last_sender_sequence THEN
+    RAISE EXCEPTION 'node exchange sender sequence cannot move backwards'
+      USING ERRCODE = '55000';
+  END IF;
 
   IF NEW.status = 'ACTIVE' AND EXISTS (
     SELECT 1 FROM node_exchange_nodes newer
