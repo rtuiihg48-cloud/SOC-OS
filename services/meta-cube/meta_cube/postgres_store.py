@@ -149,6 +149,28 @@ class PostgresStore:
                  item["error"], item["created_at"], Jsonb(item)),
             )
 
+    def list_executions(self, tenant_id: int | None = None, status: str | None = None,
+                        limit: int | None = None) -> list[dict[str, Any]]:
+        """Fetch a bounded tenant-scoped page directly from PostgreSQL."""
+        clauses, params = [], []
+        if tenant_id is not None:
+            clauses.append("tenant_id = %s"); params.append(tenant_id)
+        if status is not None:
+            clauses.append("status = %s"); params.append(status)
+        query = "SELECT data FROM meta_cube_executions"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at DESC, id DESC"
+        if limit is not None:
+            query += " LIMIT %s"; params.append(max(0, limit))
+        connection, owned = self._connection()
+        if owned:
+            with connection as conn:
+                rows = conn.execute(query, tuple(params)).fetchall()
+        else:
+            rows = connection.execute(query, tuple(params)).fetchall()
+        return [row[0] for row in rows]
+
     def create_execution(self, record: dict[str, Any]) -> dict[str, Any]:
         """Atomic idempotent accept; conflict returns the winning record."""
         connection, owned = self._connection()

@@ -84,9 +84,23 @@ class ExecutionEngine:
         raw = self.store.read()["executions"].get(execution_id)
         return ExecutionRecord.model_validate(raw) if raw else None
 
-    def list(self) -> list[ExecutionRecord]:
-        records = [ExecutionRecord.model_validate(value) for value in self.store.read()["executions"].values()]
-        return sorted(records, key=lambda item: item.created_at, reverse=True)
+    def list(self, tenant_id: int | None = None, status: str | ExecutionStatus | None = None,
+             limit: int | None = None) -> list[ExecutionRecord]:
+        """List executions with tenant/status/limit pushdown when supported."""
+        normalized_status = status.value if isinstance(status, ExecutionStatus) else status
+        if hasattr(self.store, "list_executions"):
+            raw = self.store.list_executions(tenant_id=tenant_id, status=normalized_status, limit=limit)  # type: ignore[attr-defined]
+            records = [ExecutionRecord.model_validate(value) for value in raw]
+        else:
+            records = [ExecutionRecord.model_validate(value) for value in self.store.read()["executions"].values()]
+            if tenant_id is not None:
+                records = [item for item in records if item.tenant_id == tenant_id]
+            if normalized_status is not None:
+                records = [item for item in records if item.status.value == normalized_status]
+            records.sort(key=lambda item: (item.created_at, item.id), reverse=True)
+            if limit is not None:
+                records = records[:max(0, limit)]
+        return sorted(records, key=lambda item: (item.created_at, item.id), reverse=True)
 
     def checkpoints(self, execution_id: str | None = None) -> list[Checkpoint]:
         values = self.store.read()["checkpoints"]
