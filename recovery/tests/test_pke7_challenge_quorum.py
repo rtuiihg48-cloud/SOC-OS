@@ -42,36 +42,36 @@ class FakeARS:
         return self.nodes[ids[0]].worker.execute(task)
 
 def setup(tmp_path,count=2,handlers=None):
-    directory=ChallengeDirectory(tmp_path/"registry.db"); ars=FakeARS()
+    directory=ChallengeDirectory(tmp_path/"registry.db"); ars=FakeARS(); keys={}
     for i in range(count):
-        wid=f"w{i}"; key=Ed25519PrivateKey.generate(); pub=pub_bytes(key)
-        proof=key.sign(b"PKE_STEP7_REGISTER:"+wid.encode()+b":kernel-a:tenant-1")
+        wid=f"w{i}"; key=Ed25519PrivateKey.generate(); keys[wid]=key
+        pub=pub_bytes(key); proof=key.sign(b"PKE_STEP7_REGISTER:"+wid.encode()+b":kernel-a:tenant-1")
         directory.register(wid,"kernel-a","tenant-1",pub,proof)
         ars.register(wid,ChallengeAttestedWorker(Runtime(wid,(handlers or {}).get(wid)),key))
-    return directory,ars
+    return directory,ars,keys
 
 def test_two_worker_same_task_quorum(tmp_path):
-    d,a=setup(tmp_path); result=ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
+    d,a,_=setup(tmp_path); result=ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
     assert result.quorum_report.accepted and result.quorum_report.votes==2
     assert result.output=={"answer":42} and a.completed==2
 
 def test_single_worker_fails_closed(tmp_path):
-    d,a=setup(tmp_path,1)
+    d,a,_=setup(tmp_path,1)
     with pytest.raises(RuntimeError,match="insufficient"):
         ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
 
 def test_revoked_worker_breaks_quorum(tmp_path):
-    d,a=setup(tmp_path); d.revoke("w1")
+    d,a,_=setup(tmp_path); d.revoke("w1")
     with pytest.raises(RuntimeError,match="insufficient"):
         ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
 
 def test_disagreeing_worker_outputs_rejected(tmp_path):
-    d,a=setup(tmp_path,handlers={"w1":lambda p:{"answer":43}})
+    d,a,_=setup(tmp_path,handlers={"w1":lambda p:{"answer":43}})
     with pytest.raises(PermissionError,match="disagree"):
         ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
 
 def test_challenge_is_single_use(tmp_path):
-    d,a=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task)
+    d,a,_=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task)
     token=_CHALLENGE.set(c.__dict__)
     try: result=a.nodes["w0"].worker.execute(task)
     finally: _CHALLENGE.reset(token)
@@ -79,7 +79,7 @@ def test_challenge_is_single_use(tmp_path):
     with pytest.raises(PermissionError,match="replay"): d.verify_consume(result)
 
 def test_challenge_cannot_be_reused_for_other_input(tmp_path):
-    d,a=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task)
+    d,a,_=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task)
     token=_CHALLENGE.set(c.__dict__)
     try:
         with pytest.raises(PermissionError,match="does not match"):
@@ -87,16 +87,29 @@ def test_challenge_cannot_be_reused_for_other_input(tmp_path):
     finally: _CHALLENGE.reset(token)
 
 def test_expired_challenge_rejected(tmp_path):
-    d,a=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task,now=100)
+    d,a,_=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task,now=100)
     token=_CHALLENGE.set(c.__dict__)
     try: result=a.nodes["w0"].worker.execute(task)
     finally: _CHALLENGE.reset(token)
     with pytest.raises(PermissionError,match="expiry"): d.verify_consume(result,now=401,max_age=300)
 
 def test_signature_tampering_rejected(tmp_path):
-    d,a=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task)
+    d,a,_=setup(tmp_path); task=Task(); c=d.issue("w0","kernel-a","tenant-1",task)
     token=_CHALLENGE.set(c.__dict__)
     try: result=a.nodes["w0"].worker.execute(task)
     finally: _CHALLENGE.reset(token)
     with pytest.raises(PermissionError,match="invalid worker signature"):
         d.verify_consume(replace(result,output_hash="0"*64))
+
+def test_worker_exception_prevents_quorum(tmp_path):
+    def broken(_payload):
+        raise RuntimeError("simulated worker failure")
+    d,a,_=setup(tmp_path,handlers={"w1":broken})
+    with pytest.raises(RuntimeError,match="simulated worker failure"):
+        ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
+
+def test_registration_requires_proof_of_possession(tmp_path):
+    d=ChallengeDirectory(tmp_path/"registry.db")
+    key=Ed25519PrivateKey.generate(); pub=pub_bytes(key)
+    with pytest.raises(PermissionError,match="proof-of-possession"):
+        d.register("w0","kernel-a","tenant-1",pub,b"not-a-valid-proof")
