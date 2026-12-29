@@ -6,6 +6,7 @@ import { logger } from "./lib/logger";
 import { clerkMiddleware } from "@clerk/express";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware } from "./middlewares/clerkProxyMiddleware";
 import { attachPrincipal } from "./middlewares/principal";
+import { isAllowedCorsOrigin } from "./lib/cors-policy";
 
 const app: Express = express();
 
@@ -28,7 +29,17 @@ app.use(
     },
   }),
 );
-app.use(cors({ credentials: true, origin: true }));
+app.use(cors({
+  credentials: true,
+  origin(origin, callback) {
+    // Requests without an Origin header do not need CORS response headers.
+    if (!origin) {
+      callback(null, false);
+      return;
+    }
+    callback(null, isAllowedCorsOrigin(origin));
+  },
+}));
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

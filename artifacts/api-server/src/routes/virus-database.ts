@@ -44,8 +44,10 @@ function hasDatabaseCode(error: unknown, expected: string): boolean {
   return false;
 }
 
-function principal(req: { get(name: string): string | undefined }) {
-  return req.get("x-principal-ref")?.slice(0, 200) || "api:anonymous";
+function principal(req: { principal?: Principal }) {
+  // Audit attribution must come from the server-verified principal, never a
+  // caller-controlled header that can be spoofed by an authenticated client.
+  return req.principal?.principalId ?? "api:anonymous";
 }
 
 async function audit(

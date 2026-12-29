@@ -36,7 +36,17 @@ export async function attachPrincipal(req: Request, _res: Response, next: NextFu
 
 export function requireCapability(action: Principal["capabilities"][number], tenant: (req: Request) => number | null) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const decision = authorize(req.principal, action, { type: "route", id: req.path }, tenant(req));
+    const tenantId = tenant(req);
+    // Tenant-scoped routes must fail closed when the principal has zero or
+    // multiple memberships. A null scope must never become implicit global access.
+    if (tenant === singleTenantScope && tenantId === null) {
+      res.status(req.principal ? 403 : 401).json({
+        error: req.principal ? "TENANT_SCOPE_REQUIRED" : "AUTHENTICATION_REQUIRED",
+        code: req.principal ? "TENANT_SCOPE_REQUIRED" : "AUTHENTICATION_REQUIRED",
+      });
+      return;
+    }
+    const decision = authorize(req.principal, action, { type: "route", id: req.path }, tenantId);
     if (!decision.allowed) { res.status(decision.reasonCode === "AUTHENTICATION_REQUIRED" ? 401 : 403).json({ error: decision.reasonCode, code: decision.reasonCode, decisionId: decision.decisionId }); return; }
     next();
   };

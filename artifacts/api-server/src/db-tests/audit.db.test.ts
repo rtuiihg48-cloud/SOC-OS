@@ -54,6 +54,7 @@ describe("audit chain database integration", () => {
       role_is_superuser: false, role_owns_audit_records: false, role_owns_audit_chain_heads: false,
       can_select_audit_records: true, can_insert_audit_records: true,
       can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: false,
+      can_delete_audit_chain_heads: false, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
       can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
       can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: false,
     };
@@ -62,12 +63,28 @@ describe("audit chain database integration", () => {
       failures: expect.arrayContaining(["API database role cannot UPDATE audit_chain_heads"]),
     });
   });
+  it("rejects destructive privileges on audit chain heads", () => {
+    const role = {
+      audit_records_exists: true, audit_chain_heads_exists: true, immutable_trigger_exists: true,
+      role_is_superuser: false, role_owns_audit_records: false, role_owns_audit_chain_heads: false,
+      can_select_audit_records: true, can_insert_audit_records: true,
+      can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: true,
+      can_delete_audit_chain_heads: true, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
+      can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
+      can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: false,
+    };
+    expect(assessAuditReadiness(role)).toMatchObject({
+      ready: false,
+      failures: expect.arrayContaining(["API database role can DELETE audit_chain_heads"]),
+    });
+  });
   it("rejects a role contract with effective audit-record TRIGGER privilege", () => {
     const role = {
       audit_records_exists: true, audit_chain_heads_exists: true, immutable_trigger_exists: true,
       role_is_superuser: false, role_owns_audit_records: false, role_owns_audit_chain_heads: false,
       can_select_audit_records: true, can_insert_audit_records: true,
       can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: true,
+      can_delete_audit_chain_heads: false, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
       can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
       can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: true,
     };
@@ -94,6 +111,26 @@ describe("audit chain database integration", () => {
     await appendAudit(tx, { tenantId, principal, action: "one", targetType: "event", targetId: "1", decision: "COMMITTED", reasonCode: "TEST", correlationId: "one", occurredAt: new Date("2026-01-01T00:00:00Z") });
     await appendAudit(tx, { tenantId, principal, action: "two", targetType: "event", targetId: "2", decision: "COMMITTED", reasonCode: "TEST", correlationId: "two", occurredAt: new Date("2026-01-02T00:00:00Z") });
     expect(await verifyAudit(tx, tenantId, new Date("2026-01-02T00:00:00Z"))).toMatchObject({ valid: true, checked: 1 });
+  });
+  it("verifies time ranges across interleaved backdated audit records", async () => {
+    const tenantId = 999_007;
+    principal.tenantIds = [tenantId];
+    const records = [
+      ["one", "2026-01-01T00:00:00Z"],
+      ["two", "2026-01-02T00:00:00Z"],
+      ["three", "2026-01-01T12:00:00Z"],
+      ["four", "2026-01-02T12:00:00Z"],
+    ] as const;
+    for (const [action, timestamp] of records) {
+      await appendAudit(tx, {
+        tenantId, principal, action, targetType: "event", targetId: action,
+        decision: "COMMITTED", reasonCode: "TEST", correlationId: action,
+        occurredAt: new Date(timestamp),
+      });
+    }
+    expect(await verifyAudit(
+      tx, tenantId, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T23:59:59Z"),
+    )).toMatchObject({ valid: true, checked: 3 });
   });
   it("detects a mismatched chain head and a truncated tail", async () => {
     const tenantId = 999_003;
@@ -136,9 +173,12 @@ describe("audit chain database integration", () => {
     const tenantId = 999_005;
     await client.query("ALTER TABLE audit_records ADD CONSTRAINT audit_failure_test CHECK (false) NOT VALID");
     try {
-      await expect(tx.transaction(async (protectedTx: any) => {
-        await appendAudit(protectedTx, { tenantId, principal, action: "protected:write", targetType: "event", targetId: "1", decision: "COMMITTED", reasonCode: "TEST", correlationId: "failure" });
+      await client.query("SAVEPOINT protected_write");
+      await expect(appendAudit(tx, {
+        tenantId, principal, action: "protected:write", targetType: "event", targetId: "1",
+        decision: "COMMITTED", reasonCode: "TEST", correlationId: "failure",
       })).rejects.toThrow();
+      await client.query("ROLLBACK TO SAVEPOINT protected_write");
       const head = await client.query("SELECT * FROM audit_chain_heads WHERE partition_key = $1", [`tenant:${tenantId}`]);
       expect(head.rowCount).toBe(0);
     } finally {

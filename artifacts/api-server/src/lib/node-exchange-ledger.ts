@@ -76,6 +76,18 @@ export async function registerExchangeNode(input: RegisterNodeInput) {
   return db.transaction(async (tx) => {
     const nodeScope = `${input.tenantId}:${input.nodeId}`;
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${nodeScope}))`);
+    const [latestVersion] = await tx
+      .select({ keyVersion: nodeExchangeNodesTable.keyVersion })
+      .from(nodeExchangeNodesTable)
+      .where(and(
+        eq(nodeExchangeNodesTable.tenantId, input.tenantId),
+        eq(nodeExchangeNodesTable.nodeId, input.nodeId),
+      ))
+      .orderBy(desc(nodeExchangeNodesTable.keyVersion))
+      .limit(1);
+    if (latestVersion && input.keyVersion <= latestVersion.keyVersion) {
+      throw new NodeExchangeError("KEY_VERSION_MUST_INCREASE", 409);
+    }
     const now = new Date();
     await tx
       .update(nodeExchangeNodesTable)
@@ -151,6 +163,18 @@ export async function updateExchangeNodeStatus(input: {
       throw new NodeExchangeError("REVOKED_KEY_STATUS_IS_FINAL", 409);
     }
     if (input.status === "ACTIVE") {
+      const [newerVersion] = await tx
+        .select({ id: nodeExchangeNodesTable.id })
+        .from(nodeExchangeNodesTable)
+        .where(and(
+          eq(nodeExchangeNodesTable.tenantId, input.tenantId),
+          eq(nodeExchangeNodesTable.nodeId, input.nodeId),
+          sql`${nodeExchangeNodesTable.keyVersion} > ${input.keyVersion}`,
+        ))
+        .limit(1);
+      if (newerVersion) {
+        throw new NodeExchangeError("OLDER_KEY_VERSION_CANNOT_BE_REACTIVATED", 409);
+      }
       await tx
         .update(nodeExchangeNodesTable)
         .set({ status: "SUSPENDED", rotatedAt: now })
@@ -165,7 +189,7 @@ export async function updateExchangeNodeStatus(input: {
       .update(nodeExchangeNodesTable)
       .set({
         status: input.status,
-        revokedAt: input.status === "REVOKED" ? now : null,
+        revokedAt: input.status === "REVOKED" ? current.revokedAt ?? now : null,
       })
       .where(and(
         eq(nodeExchangeNodesTable.tenantId, input.tenantId),

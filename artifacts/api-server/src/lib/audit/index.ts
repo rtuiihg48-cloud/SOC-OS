@@ -111,6 +111,9 @@ export type AuditReadinessRow = {
   can_select_audit_chain_heads: boolean;
   can_insert_audit_chain_heads: boolean;
   can_update_audit_chain_heads: boolean;
+  can_delete_audit_chain_heads: boolean;
+  can_truncate_audit_chain_heads: boolean;
+  can_trigger_audit_chain_heads: boolean;
   can_use_audit_records_sequence: boolean;
   can_select_audit_records_sequence: boolean;
   can_update_audit_records: boolean;
@@ -153,6 +156,15 @@ SELECT
   COALESCE((SELECT has_table_privilege(current_user, c.oid, 'UPDATE')
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_update_audit_chain_heads,
+  COALESCE((SELECT has_table_privilege(current_user, c.oid, 'DELETE')
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_delete_audit_chain_heads,
+  COALESCE((SELECT has_table_privilege(current_user, c.oid, 'TRUNCATE')
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_truncate_audit_chain_heads,
+  COALESCE((SELECT has_table_privilege(current_user, c.oid, 'TRIGGER')
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'audit_chain_heads'), false) AS can_trigger_audit_chain_heads,
   COALESCE(has_sequence_privilege(current_user, to_regclass('public.audit_records_id_seq'), 'USAGE'), false) AS can_use_audit_records_sequence,
   COALESCE(has_sequence_privilege(current_user, to_regclass('public.audit_records_id_seq'), 'SELECT'), false) AS can_select_audit_records_sequence,
   COALESCE((SELECT has_table_privilege(current_user, c.oid, 'UPDATE')
@@ -182,6 +194,9 @@ export function assessAuditReadiness(row: AuditReadinessRow) {
   if (!row.can_select_audit_chain_heads) failures.push("API database role cannot SELECT audit_chain_heads");
   if (!row.can_insert_audit_chain_heads) failures.push("API database role cannot INSERT audit_chain_heads");
   if (!row.can_update_audit_chain_heads) failures.push("API database role cannot UPDATE audit_chain_heads");
+  if (row.can_delete_audit_chain_heads) failures.push("API database role can DELETE audit_chain_heads");
+  if (row.can_truncate_audit_chain_heads) failures.push("API database role can TRUNCATE audit_chain_heads");
+  if (row.can_trigger_audit_chain_heads) failures.push("API database role can TRIGGER audit_chain_heads");
   if (!row.can_use_audit_records_sequence) failures.push("API database role cannot USAGE audit_records_id_seq");
   if (!row.can_select_audit_records_sequence) failures.push("API database role cannot SELECT audit_records_id_seq");
   if (row.can_update_audit_records) failures.push("API database role can UPDATE audit_records");
@@ -206,11 +221,14 @@ export async function assertAuditReadiness(pool: { query: (query: string) => Pro
 }
 export async function verifyAudit(db: any, tenantId: number | null, from?: Date, to?: Date) {
   const partitionKey = partitionFor(tenantId);
-  const predicates = [eq(auditRecordsTable.partitionKey, partitionFor(tenantId))];
-  if (from) predicates.push(gte(auditRecordsTable.occurredAt, from)); if (to) predicates.push(lte(auditRecordsTable.occurredAt, to));
-  const rows = await db.select().from(auditRecordsTable).where(and(...predicates)).orderBy(asc(auditRecordsTable.sequence));
   const completeChain = !from && !to;
+  // Read the chain head first and cap the record scan to that committed version.
+  // This avoids false HEAD_MISMATCH results if an append commits mid-verification.
   const [head] = await db.select().from(auditChainHeadsTable).where(eq(auditChainHeadsTable.partitionKey, partitionKey)).limit(1);
+  const predicates = [eq(auditRecordsTable.partitionKey, partitionKey)];
+  if (from) predicates.push(gte(auditRecordsTable.occurredAt, from)); if (to) predicates.push(lte(auditRecordsTable.occurredAt, to));
+  if (head) predicates.push(lte(auditRecordsTable.sequence, head.sequence));
+  const rows = await db.select().from(auditRecordsTable).where(and(...predicates)).orderBy(asc(auditRecordsTable.sequence));
   if (rows.length === 0) {
     const valid = !completeChain || (!head || (head.sequence === 0 && head.currentHash === "GENESIS"));
     return { valid, checked: 0, firstBrokenSequence: null, errorCode: valid ? null : "HEAD_MISMATCH" };
@@ -218,17 +236,25 @@ export async function verifyAudit(db: any, tenantId: number | null, from?: Date,
   const [predecessor] = await db.select().from(auditRecordsTable)
     .where(and(eq(auditRecordsTable.partitionKey, partitionFor(tenantId)), lt(auditRecordsTable.sequence, rows[0]!.sequence)))
     .orderBy(desc(auditRecordsTable.sequence)).limit(1);
+  // Time filters can select non-contiguous sequence numbers when occurredAt is
+  // backdated. Verify every intervening record so a valid range is not reported
+  // as corrupt merely because an out-of-range timestamp sits between two rows.
+  const verificationRows = await db.select().from(auditRecordsTable).where(and(
+    eq(auditRecordsTable.partitionKey, partitionFor(tenantId)),
+    gte(auditRecordsTable.sequence, rows[0]!.sequence),
+    lte(auditRecordsTable.sequence, rows[rows.length - 1]!.sequence),
+  )).orderBy(asc(auditRecordsTable.sequence));
   let previous = predecessor?.hash ?? "GENESIS";
   let expectedSequence = predecessor ? predecessor.sequence + 1 : 1;
-  for (const row of rows) {
+  for (const row of verificationRows) {
     const expected = auditHash({ ...row, occurredAt: row.occurredAt.toISOString() });
     if (row.sequence !== expectedSequence || row.prevHash !== previous || row.hash !== expected) {
-      return { valid: false, checked: rows.length, firstBrokenSequence: row.sequence, errorCode: row.sequence !== expectedSequence ? "SEQUENCE_GAP" : row.prevHash !== previous ? "PREDECESSOR_MISMATCH" : "HASH_MISMATCH" };
+      return { valid: false, checked: verificationRows.length, firstBrokenSequence: row.sequence, errorCode: row.sequence !== expectedSequence ? "SEQUENCE_GAP" : row.prevHash !== previous ? "PREDECESSOR_MISMATCH" : "HASH_MISMATCH" };
     }
     previous = row.hash; expectedSequence += 1;
   }
-  if (completeChain && (!head || head.sequence !== rows[rows.length - 1]!.sequence || head.currentHash !== previous)) {
-    return { valid: false, checked: rows.length, firstBrokenSequence: rows[rows.length - 1]!.sequence, errorCode: "HEAD_MISMATCH" };
+  if (completeChain && (!head || head.sequence !== verificationRows[verificationRows.length - 1]!.sequence || head.currentHash !== previous)) {
+    return { valid: false, checked: verificationRows.length, firstBrokenSequence: verificationRows[verificationRows.length - 1]!.sequence, errorCode: "HEAD_MISMATCH" };
   }
-  return { valid: true, checked: rows.length, firstBrokenSequence: null, errorCode: null };
+  return { valid: true, checked: verificationRows.length, firstBrokenSequence: null, errorCode: null };
 }

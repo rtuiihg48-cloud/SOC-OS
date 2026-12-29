@@ -34,7 +34,7 @@ describe("traffic evidence database constraints", () => {
       `INSERT INTO traffic_observations
         (tenant_id,gateway_id,observation_id,observation_type,observed_at,protocol,direction)
        VALUES (NULL,'test-gateway','tenantless','HEARTBEAT',now(),'UNKNOWN','UNKNOWN')`,
-    )).rejects.toMatchObject({ code: "23514" });
+    )).rejects.toMatchObject({ code: "23502" });
     await client.query("ROLLBACK TO SAVEPOINT tenantless");
   });
 
