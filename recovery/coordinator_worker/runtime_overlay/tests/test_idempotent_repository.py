@@ -1,0 +1,117 @@
+import concurrent.futures
+import hashlib
+import json
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STEP7 = ROOT / "step7_original"
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(STEP7))
+if "era_core" not in sys.modules:
+    pkg = types.ModuleType("era_core")
+    pkg.__path__ = [str(STEP7 / "era_core")]
+    sys.modules["era_core"] = pkg
+
+from era_core.persistent_knowledge_evolution import PersistentKnowledgeEvolution
+from era_core.pke_evidence import EvidenceVerifier
+from pke_idempotent_repository import PKEIdempotentRepositoryFacade
+from pke_repository_service import RepositoryBoundaryError
+
+
+class IdempotentRepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.now = int(time.time())
+        self.store = PersistentKnowledgeEvolution(Path(self.tmp.name) / "candidates.sqlite")
+        self.keys = {"kernel-a": b"A" * 32, "kernel-b": b"B" * 32}
+        self.facade = PKEIdempotentRepositoryFacade(
+            self.store, EvidenceVerifier(self.keys, max_age_s=3600)
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def create(self, kernel, operation_id):
+        content, provenance = {"claim": "stable fact"}, {"origin": kernel}
+        digest = hashlib.sha256(json.dumps(
+            content, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()).hexdigest()
+        evidence = EvidenceVerifier.sign(
+            evidence_id=f"{kernel}-evidence", issuer=kernel, subject_hash=digest,
+            issued_at=self.now,
+            payload={
+                "schema": "pke.candidate.attestation.v1",
+                "task_id": f"{kernel}-evidence", "confidence": 0.95,
+                "provenance_hash": hashlib.sha256(json.dumps(
+                    provenance, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode()).hexdigest(),
+            },
+            secret=self.keys[kernel],
+        )
+        return self.facade.create_verified_candidate({
+            "operation_id": operation_id, "artifact_id": "fact",
+            "kernel_id": kernel, "contour_id": f"c-{kernel}",
+            "content": content, "provenance": provenance, "evidence": [evidence],
+            "confidence": 0.95, "contradictions": [], "now": self.now,
+        })
+
+    def merge_payload(self, operation_id, a, b):
+        return {
+            "operation_id": operation_id,
+            "sources": [
+                {"artifact_id": "fact", "version": a["version"]},
+                {"artifact_id": "fact", "version": b["version"]},
+            ],
+            "merged_kernel_id": "kernel-ab", "contour_id": "c-ab",
+            "min_confidence": 0.8, "now": self.now,
+        }
+
+    def test_create_retry_returns_exact_original_result(self):
+        first = self.create("kernel-a", "task-1:candidate-a")
+        self.assertEqual(first, self.create("kernel-a", "task-1:candidate-a"))
+        self.assertEqual(len(self.store.history("fact")), 1)
+
+    def test_operation_id_payload_collision_fails_closed(self):
+        self.create("kernel-a", "task-1:candidate-a")
+        with self.assertRaises(RepositoryBoundaryError):
+            self.create("kernel-b", "task-1:candidate-a")
+
+    def test_merge_retry_returns_exact_original_version(self):
+        a = self.create("kernel-a", "task-2:candidate-a")
+        b = self.create("kernel-b", "task-2:candidate-b")
+        payload = self.merge_payload("task-2:merge", a, b)
+        first = self.facade.merge_verified_candidates(payload)
+        self.assertEqual(first, self.facade.merge_verified_candidates(payload))
+        self.assertEqual(first["version"], 3)
+        self.assertEqual(len(self.store.history("fact")), 3)
+
+    def test_concurrent_duplicate_merge_commits_one_version(self):
+        a = self.create("kernel-a", "task-3:candidate-a")
+        b = self.create("kernel-b", "task-3:candidate-b")
+        payload = self.merge_payload("task-3:merge", a, b)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(
+                lambda _: self.facade.merge_verified_candidates(payload), range(8)
+            ))
+        self.assertEqual({item["version"] for item in results}, {3})
+        self.assertEqual(len(self.store.history("fact")), 3)
+
+    def test_new_operation_id_is_a_distinct_intent(self):
+        a = self.create("kernel-a", "task-4:candidate-a")
+        b = self.create("kernel-b", "task-4:candidate-b")
+        first = self.facade.merge_verified_candidates(
+            self.merge_payload("task-4:merge", a, b)
+        )
+        second = self.facade.merge_verified_candidates(
+            self.merge_payload("task-4:separate-intent", a, b)
+        )
+        self.assertEqual((first["version"], second["version"]), (3, 4))
+
+
+if __name__ == "__main__":
+    unittest.main()
