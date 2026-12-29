@@ -34,3 +34,9 @@ def test_operation_id_is_bound_to_request_hash(tmp_path):
     journal.begin_operation("operation-task", "op-2", "candidate:create", {"artifact_id": "a"})
     with pytest.raises(TaskConflict):
         journal.begin_operation("operation-task", "op-2", "candidate:create", {"artifact_id": "b"})
+
+
+def test_every_journal_connection_uses_full_synchronous_mode(tmp_path):
+    journal = TaskJournal(tmp_path / "journal.sqlite")
+    with journal._db() as db:
+        assert db.execute("PRAGMA synchronous").fetchone()[0] == 2
