@@ -24,6 +24,10 @@ The exact `PKE_WORKING_RUNTIME_INTEGRATION_2026-12-29.zip` was located in the us
 
 The existing worker signs the content and metadata supplied to it. It does not independently derive or truth-check the knowledge claim. This adapter automates the signed candidate/merge/attestation/publication workflow; it does not yet implement autonomous knowledge reasoning or source-quality scoring.
 
+## Cross-database crash recovery
+
+The candidate create/merge operations still lack atomic operation receipts. The additive design proposal in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md) defines same-database receipts, deterministic operation IDs, recovery rules and an eight-point fault-injection matrix. This is a design document, not an implementation or passing test result.
+
 ## Host and deployment boundary
 
 The systemd template is not a deployment approval. `/etc/pke/coordinator.env`, UID/GID values, package/virtualenv paths, socket ACLs, filesystem semantics and MAC policy must be validated on the actual Linux host. No target-host identity, service, file or permission has been changed. No service has been installed, enabled or started.
