@@ -1,0 +1,101 @@
+--- a/test_pke_kernel_worker.py
++++ b/test_pke_kernel_worker.py
+@@ -26,7 +26,7 @@
+ from pke_ed25519_evidence import Ed25519EvidenceVerifier
+ from pke_repository_service import PKERepositoryFacade
+ from pke_data_service import PKEDataService, ServicePolicy
+-from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task
++from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task, serve_tasks, _authorized_peer_uid
+@@ -191,5 +191,92 @@
+         self.assertEqual(proc.stdout, b"")
+ 
++    def test_coordinator_uid_allowlist_is_exact_and_does_not_allow_group_peers(self):
++        worker_uid = os.geteuid()
++        coordinator_uid = worker_uid + 10001
++        self.assertTrue(_authorized_peer_uid(worker_uid, worker_uid=worker_uid, coordinator_uid=coordinator_uid))
++        self.assertTrue(_authorized_peer_uid(coordinator_uid, worker_uid=worker_uid, coordinator_uid=coordinator_uid))
++        for denied_uid in (worker_uid + 1, coordinator_uid + 1, 0x7fffffff):
++            if denied_uid not in (worker_uid, coordinator_uid):
++                self.assertFalse(_authorized_peer_uid(denied_uid, worker_uid=worker_uid, coordinator_uid=coordinator_uid))
++        self.assertFalse(_authorized_peer_uid(coordinator_uid, worker_uid=worker_uid, coordinator_uid=None))
++
++    def test_coordinator_bridge_requires_both_uid_and_socket_gid(self):
++        with self.assertRaises(WorkerError):
++            serve_tasks(str(self.root / "worker.sock"), kernel_id="kernel-a", private_key=self.private,
++                        data_socket_path=str(self.sock), coordinator_uid=os.geteuid() + 10001)
++        with self.assertRaises(WorkerError):
++            serve_tasks(str(self.root / "worker.sock"), kernel_id="kernel-a", private_key=self.private,
++                        data_socket_path=str(self.sock), coordinator_uid=os.geteuid())
++
++    def test_cross_uid_socket_accepts_exact_coordinator_and_rejects_other_uid(self):
++        if os.geteuid() != 0:
++            self.skipTest("cross-UID SO_PEERCRED test requires root in isolated test container")
++        import pke_runtime.kernel_worker as worker_module
++        coordinator_uid, denied_uid = 65534, 65533
++        socket_gid = os.getegid()
++        os.chmod(self.root, 0o750)
++        task_socket = self.root / "kernel-a" / "worker.sock"
++        task_socket.parent.mkdir(mode=0o750)
++        original_execute = worker_module.execute_task
++        worker_module.execute_task = lambda task, **kwargs: {"accepted": True}
++        stop = threading.Event()
++        thread = threading.Thread(target=serve_tasks, kwargs={
++            "listen_path": str(task_socket), "kernel_id": "kernel-a", "private_key": self.private,
++            "data_socket_path": str(self.sock), "coordinator_uid": coordinator_uid,
++            "socket_gid": socket_gid, "stop_event": stop,
++        }, daemon=True)
++        thread.start()
++        client_code = """import socket,sys
++s=socket.socket(socket.AF_UNIX)
++s.connect(sys.argv[1])
++try:
++    s.sendall(b'{}'+bytes([10]))
++except BrokenPipeError:
++    pass
++print(s.recv(4096).decode())
++"""
++        def run_as(uid):
++            return subprocess.run([sys.executable, "-c", client_code, str(task_socket)],
++                capture_output=True, text=True, timeout=5,
++                preexec_fn=lambda: (os.setgid(socket_gid), os.setuid(uid)))
++        try:
++            for _ in range(300):
++                if task_socket.exists(): break
++                time.sleep(0.01)
++            self.assertTrue(task_socket.exists())
++            allowed = run_as(coordinator_uid)
++            self.assertEqual(allowed.returncode, 0, allowed.stderr)
++            self.assertIn('"status":"ok"', allowed.stdout)
++            denied = run_as(denied_uid)
++            self.assertEqual(denied.returncode, 0, denied.stderr)
++            self.assertIn('"status":"error"', denied.stdout)
++        finally:
++            stop.set()
++            thread.join(3)
++            worker_module.execute_task = original_execute
++
++    def test_coordinator_bridge_socket_is_group_scoped(self):
++        if os.geteuid() != 0:
++            self.skipTest("socket group ownership test requires root in isolated test container")
++        task_socket = self.root / "kernel-a" / "worker.sock"
++        task_socket.parent.mkdir(mode=0o750)
++        stop = threading.Event()
++        thread = threading.Thread(target=serve_tasks, kwargs={
++            "listen_path": str(task_socket), "kernel_id": "kernel-a", "private_key": self.private,
++            "data_socket_path": str(self.sock), "coordinator_uid": os.geteuid() + 10001,
++            "socket_gid": os.getegid(), "stop_event": stop,
++        }, daemon=True)
++        thread.start()
++        try:
++            for _ in range(300):
++                if task_socket.exists(): break
++                time.sleep(0.01)
++            self.assertTrue(task_socket.exists())
++            st = task_socket.stat()
++            self.assertEqual(st.st_uid, os.geteuid())
++            self.assertEqual(st.st_gid, os.getegid())
++            self.assertEqual(st.st_mode & 0o777, 0o660)
++        finally:
++            stop.set()
++            thread.join(3)
++        self.assertFalse(task_socket.exists())
