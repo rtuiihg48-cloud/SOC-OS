@@ -76,6 +76,34 @@ class IdempotentRepositoryTests(unittest.TestCase):
         self.assertEqual(first, self.create("kernel-a", "task-1:candidate-a"))
         self.assertEqual(len(self.store.history("fact")), 1)
 
+    def test_create_retry_accepts_fresh_signature_for_same_operation(self):
+        first = self.create("kernel-a", "task-fresh-signature:candidate-a")
+        content, provenance = {"claim": "stable fact"}, {"origin": "kernel-a"}
+        digest = hashlib.sha256(json.dumps(
+            content, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()).hexdigest()
+        issued = self.now + 1
+        evidence = EvidenceVerifier.sign(
+            evidence_id="kernel-a-evidence", issuer="kernel-a", subject_hash=digest,
+            issued_at=issued,
+            payload={
+                "schema": "pke.candidate.attestation.v1",
+                "task_id": "kernel-a-evidence", "confidence": 0.95,
+                "provenance_hash": hashlib.sha256(json.dumps(
+                    provenance, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode()).hexdigest(),
+            },
+            secret=self.keys["kernel-a"],
+        )
+        replay = self.facade.create_verified_candidate({
+            "operation_id": "task-fresh-signature:candidate-a",
+            "artifact_id": "fact", "kernel_id": "kernel-a", "contour_id": "c-kernel-a",
+            "content": content, "provenance": provenance, "evidence": [evidence],
+            "confidence": 0.95, "contradictions": [], "now": issued,
+        })
+        self.assertEqual(first, replay)
+        self.assertEqual(len(self.store.history("fact")), 1)
+
     def test_operation_id_payload_collision_fails_closed(self):
         self.create("kernel-a", "task-1:candidate-a")
         with self.assertRaises(RepositoryBoundaryError):
