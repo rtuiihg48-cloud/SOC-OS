@@ -1,7 +1,7 @@
 # PKE Coordinator crash-recovery reproduction
 
 Date: 2026-12-29  
-Status: deterministic fault-injection tests committed; CI execution pending.
+Status: deterministic injected-transport tests committed; CI execution pending. Actual archived Data Service process-kill behavior is separately recorded in CANDIDATE_STORE_CRASH_WINDOW_AUDIT.md.
 
 ## Finding
 
@@ -16,7 +16,7 @@ File: `tests/test_crash_recovery_gaps.py`
 1. **Lost merge response after store commit** — the fake Candidate Store commits the merge, then the transport raises a timeout. The Coordinator enters `RECOVERY_REQUIRED`. Retrying the same task replays both candidate creation calls and merge. The test asserts two merge side effects and four candidate-create side effects across the two attempts.
 2. **Merge response received, Coordinator fails before progress update** — merge returns successfully, then the following readback fails. Retrying replays the merge and both candidate creations. The test asserts the duplicate side effects.
 
-These are intentionally *defect-reproduction* tests: passing means the unsafe behavior was reproduced, not that recovery is safe. The fake transport makes the failure window deterministic; it does not emulate SQLite process-kill durability or prove real Candidate Store behavior.
+These tests deliberately omit the Data Service request journal. They prove that the Coordinator adapter itself does not make handler side effects idempotent; they do **not** prove that the actual same-request-ID path creates duplicates. Against the archived Data Service, the same request ID fails closed while a new request ID can duplicate the merge. See CANDIDATE_STORE_CRASH_WINDOW_AUDIT.md for the real process-kill reproduction.
 
 ## Required fix before safe automatic recovery
 
