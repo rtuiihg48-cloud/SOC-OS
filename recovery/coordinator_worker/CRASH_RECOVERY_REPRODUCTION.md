@@ -5,7 +5,7 @@ Status: deterministic injected-transport tests committed; CI execution pending. 
 
 ## Finding
 
-The current `PKECoordinatorRuntime.execute()` does not persist per-operation progress or reconcile operation receipts before replay. For a nonterminal task, it transitions through `RECOVERY_REQUIRED -> QUEUED` and restarts the workflow from the beginning.
+The initial adapter revision did not persist per-operation progress. The current branch now has a Coordinator `task_operations` ledger that stores operation intent and exact completed results. On recovery it still re-enters the orchestration sequence, but completed worker and Data Service steps are served from the local ledger rather than re-dispatched. A PENDING operation is retried with the same stable operation ID.
 
 The current adapter uses deterministic Data Service request IDs such as `coord-<task>-merge`, but a transport request ID is not a candidate-store transaction receipt. The Data Service request journal and Candidate Store commit separately. A lost response after a Candidate Store commit can therefore leave the effect committed while the Coordinator has no durable result.
 
@@ -13,10 +13,10 @@ The current adapter uses deterministic Data Service request IDs such as `coord-<
 
 File: `tests/test_crash_recovery_gaps.py`
 
-1. **Lost merge response after store commit** — the fake Candidate Store commits the merge, then the transport raises a timeout. The Coordinator enters `RECOVERY_REQUIRED`. Retrying the same task replays both candidate creation calls and merge. The test asserts two merge side effects and four candidate-create side effects across the two attempts.
-2. **Merge response received, Coordinator fails before progress update** — merge returns successfully, then the following readback fails. Retrying replays the merge and both candidate creations. The test asserts the duplicate side effects.
+1. **Lost merge response after store commit** — the injected transport simulates a Candidate Store commit and then raises a timeout without a repository receipt. The Coordinator enters `RECOVERY_REQUIRED`. Candidate-create results are already checkpointed, so retry does not repeat those writes; the still-PENDING merge is dispatched again. The test asserts two merge side effects and only two candidate-create side effects. The real runtime overlay's atomic Candidate Store receipt is designed to collapse those two merge dispatches to one committed version.
+2. **Merge response received, Coordinator fails before the next workflow transition** — merge returns successfully and its exact result is checkpointed, then the following readback fails. Retrying reuses the completed merge and candidate receipts; it does not re-run those writes.
 
-These tests deliberately omit the Data Service request journal. They prove that the Coordinator adapter itself does not make handler side effects idempotent; they do **not** prove that the actual same-request-ID path creates duplicates. Against the archived Data Service, the same request ID fails closed while a new request ID can duplicate the merge. See CANDIDATE_STORE_CRASH_WINDOW_AUDIT.md for the real process-kill reproduction.
+These injected tests deliberately omit the Candidate Store receipt facade. They exercise the Coordinator operation ledger's PENDING versus COMPLETED recovery behavior. The real archived Data Service same-request-ID path fails closed after an ambiguous request; a new transport request ID plus the stable Candidate Store operation receipt is the intended recovery path. See CANDIDATE_STORE_CRASH_WINDOW_AUDIT.md for the process-kill reproduction and runtime overlay.
 
 ## Required fix before safe automatic recovery
 
