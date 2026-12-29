@@ -61,7 +61,7 @@ def test_recovery_reuses_completed_candidate_receipts(tmp_path):
             kernel="kernel-a" if sock.endswith("a.sock") else "kernel-b"
             return {"candidate":{"artifact_id":"fact-1","version":1 if kernel=="kernel-a" else 2,"kernel_id":kernel}}
         counts["attest"]+=1
-        return {"evidence":{"evidence_id":"e-"+sock,"issuer":"kernel-a" if sock.endswith("a.sock") else "kernel-b"},"subject_hash":"a"*64}
+        return {"evidence":{"evidence_id":task["evidence_ids"]["kernel-a" if sock.endswith("a.sock") else "kernel-b"],"issuer":"kernel-a" if sock.endswith("a.sock") else "kernel-b"},"subject_hash":"a"*64}
     def data(sock,op,payload,rid):
         if op=="merge_verified_candidates":
             counts["merge"]+=1
