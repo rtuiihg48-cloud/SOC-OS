@@ -94,3 +94,48 @@ class KernelABCOrchestrator:
             {"merge":"kernel-a-b-agreement","merged_candidate_version":merged.version,
              "source_kernels":[r.kernel_id for r in pair]},verified)
         return PKECycleResult("MERGED",pair,merged,snapshot)
+
+class SecureKernelTaskRunner:
+    """Local-process adapter through Identity Trust -> MC-SPE -> IPC -> ARS.
+
+    A successful local dispatch is not proof of multi-host independence.
+    """
+    def __init__(self, orchestrator: KernelABCOrchestrator, ipc_gateway: Any,
+                 bearer_tokens: dict[str, str], *, tenant_id: str,
+                 policy_version: str = "mc-spe-v1", task_timeout_s: float = 30.0):
+        if not tenant_id or not all(k in bearer_tokens for k in ("kernel-a","kernel-b")):
+            raise ValueError("tenant and both kernel bearer tokens are required")
+        if task_timeout_s <= 0:
+            raise ValueError("task_timeout_s must be positive")
+        self.orchestrator,self.ipc=orchestrator,ipc_gateway
+        self.tokens=dict(bearer_tokens)
+        self.tenant_id,self.policy_version=tenant_id,policy_version
+        self.task_timeout_s=task_timeout_s
+
+    def run_cycle(self, *, artifact_id: str, graph_id: str, contour_a: str,
+                  contour_b: str, payload_a: dict[str,Any], payload_b: dict[str,Any],
+                  now: int, merge_contour: str = "contour-c") -> PKECycleResult:
+        import uuid
+        from concurrent.futures import ThreadPoolExecutor
+        from .distributed_swarm_compute import TaskSpec
+        from .security_enforcement import SecurityContext
+        def execute(kernel_id,payload):
+            task=TaskSpec.create("pke_kernel",payload,tenant_id=self.tenant_id,
+                                 timeout_s=self.task_timeout_s)
+            request_id=f"pke:{artifact_id}:{kernel_id}:{uuid.uuid4().hex}"
+            context=SecurityContext(request_id,self.tenant_id,kernel_id,
+                f"pke-{kernel_id}","ars","execute","task",self.policy_version,
+                now-1,now+int(self.task_timeout_s)+1)
+            dispatched=self.ipc.authorize_and_dispatch(self.tokens[kernel_id],task,context,now=now)
+            report=dispatched["verification"]
+            if not report.accepted:
+                raise PKEOrchestrationError(
+                    f"{kernel_id} compute result was not verified: {report.reason}")
+            return dispatched["result"].output
+        with ThreadPoolExecutor(max_workers=2,thread_name_prefix="pke-kernel") as pool:
+            future_a=pool.submit(execute,"kernel-a",payload_a)
+            future_b=pool.submit(execute,"kernel-b",payload_b)
+            output_a,output_b=future_a.result(),future_b.result()
+        return self.orchestrator.run_cycle(artifact_id=artifact_id,graph_id=graph_id,
+            contour_a=contour_a,contour_b=contour_b,runner_a=lambda:output_a,
+            runner_b=lambda:output_b,now=now,merge_contour=merge_contour)
