@@ -43,8 +43,8 @@ def test_mismatched_graph_subject_fails_closed(tmp_path):
         return {"evidence":{"issuer":"kernel-a" if sock.endswith("a.sock") else "kernel-b"},
             "subject_hash":("a" if count["n"]==1 else "c")*64}
     def data(sock,op,payload,rid):
-        if op=="merge_verified_candidates": return {"version":3}
-        if op=="read_candidate": return {"content_hash":"b"*64}
+        if op=="merge_verified_candidates": return {"artifact_id":"fact-1","version":3}
+        if op=="read_candidate": return {"artifact_id":"fact-1","version":3,"content_hash":"b"*64}
         raise AssertionError("publication must not happen")
     journal=TaskJournal(tmp_path/"journal.sqlite")
     runtime=PKECoordinatorRuntime(journal,actor_uid=61003,data_socket="/run/data.sock",kernel_a_socket="/run/a.sock",
