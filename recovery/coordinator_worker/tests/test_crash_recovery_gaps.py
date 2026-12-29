@@ -25,7 +25,7 @@ def _runtime(tmp_path, data_call, counters):
             version = counters["candidate_creates"]
             return {"candidate": {"artifact_id": "fault-fact", "version": version, "kernel_id": kernel}}
         return {
-            "evidence": {"evidence_id": "e-" + sock, "issuer": "kernel-a" if sock.endswith("a.sock") else "kernel-b"},
+            "evidence": {"evidence_id": task["evidence_ids"]["kernel-a" if sock.endswith("a.sock") else "kernel-b"], "issuer": "kernel-a" if sock.endswith("a.sock") else "kernel-b"},
             "subject_hash": "a" * 64,
         }
 
@@ -49,7 +49,7 @@ def test_transport_without_dedup_repeats_committed_side_effect(tmp_path):
                 raise TimeoutError("simulated response loss after store commit")
             return {"artifact_id": "fault-fact", "version": counters["merges"]}
         if op == "read_candidate":
-            return {"content_hash": "b" * 64}
+            return {"artifact_id": "fault-fact", "version": counters["merges"], "content_hash": "b" * 64}
         if op == "publish_candidate_graph":
             return {"graph_id": "fault-graph", "version": 1}
         raise AssertionError(op)
@@ -80,7 +80,7 @@ def test_transport_without_operation_receipt_repeats_merge_after_checkpoint_fail
             if counters["fail_read_once"]:
                 counters["fail_read_once"] = False
                 raise OSError("simulated Coordinator interruption after merge response")
-            return {"content_hash": "b" * 64}
+            return {"artifact_id": "fault-fact", "version": counters["merges"], "content_hash": "b" * 64}
         if op == "publish_candidate_graph":
             return {"graph_id": "fault-graph", "version": 1}
         raise AssertionError(op)
