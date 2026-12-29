@@ -1,16 +1,23 @@
-# PKE_STEP7 worker binding and attestation adapter
+# PKE_STEP7 worker binding, challenge attestation and quorum adapter
 
-The adapter layer is separate from the original STEP4 and STEP7 source modules.
+The original STEP7 source modules are not modified. The adapter layer is additive.
 
-- `WorkerAttestationDirectory` binds worker ID, kernel ID and tenant ID to an Ed25519 public key.
-- `WorkerAttestedRuntime` signs task result metadata with a private key held by the worker runtime.
-- `KernelBoundIPCAdapter` uses a context-local placement constraint so the original IPC gateway's `scheduler.execute(task)` call is routed only to the worker assigned to the authenticated kernel. It verifies the worker's Ed25519 result signature after IPC dispatch.
-- Revocation is persistent and fail-closed. Kernel A/B must resolve to different worker IDs.
+## Challenge-bound same-task dispatch
 
-The original IPC gateway and ARS implementation are not modified.
+- ChallengeDirectory binds worker ID, kernel ID and tenant ID to an Ed25519 public key.
+- Registration requires an Ed25519 proof-of-possession; private keys are not stored.
+- Each dispatch receives a random, single-use challenge bound to worker, tenant, kernel, task ID/type, input hash and task ABI.
+- ChallengeAttestedWorker signs the challenge context, status and output hash.
+- Verification checks active identity, signature, context and 300-second expiry, then atomically consumes the challenge in SQLite.
+- ChallengeAwareQuorumScheduler invokes original ARS separately for every eligible registered worker, requires at least two distinct worker IDs, and fails closed if any eligible worker fails attestation or disagrees.
+- ChallengeBoundIPCAdapter selects the quorum dispatcher from the authenticated IPC context subject_id, preserving the original IPC authorization, policy, audit and memory path.
 
-## Security boundary
+The adapter expects original ARS methods eligible(task) and execute(task, allowed_node_ids=...). It returns a result-compatible object with quorum_report; the original IPC verifier still performs its configured integrity check on the aggregate output.
 
-This proves possession of a registered signing key by the worker runtime and binds the result to task ID, worker ID, status and output hash. It does **not** prove a distinct physical host, secure boot, hypervisor isolation, or hardware-backed key custody. Two worker processes can still run on one machine. Production requires device-bound keys, remote attestation, revocation distribution, independent-host evidence and a multi-host failure/quorum test.
+## Validation boundary
 
-The original IPC gateway verifies one result per dispatch. Its verifier must be configured for one-worker integrity checking in this topology; cross-kernel independence is checked separately by PKE. This is not a two-vote quorum for the same task.
+Recovery CI includes isolated adapter contract tests using local test doubles. A separate local integration test exercised the original STEP7 Identity Trust, MC-SPE, IPC, ARS, Verified Compute and PKE orchestrator classes; the original source package is not yet vendored into this repository, so that integration test is not claimed as a CI test.
+
+Ed25519 signatures authenticate possession of a registered key and bind a result to its execution challenge. They do not prove physical-host independence, secure boot, hypervisor isolation, hardware-backed key custody, semantic correctness, or distributed consensus. SQLite is a local durable registry, not a distributed consensus system. Multiple worker IDs may still run on one physical host. Production requires device-bound keys, remote attestation, independent-host evidence, distributed revocation and multi-host failure testing.
+
+No deployment or merge is performed by this recovery workflow.
