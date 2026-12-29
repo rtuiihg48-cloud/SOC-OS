@@ -87,7 +87,7 @@ class PKECoordinatorRuntime:
                 candidates[kernel]=candidate
             rec=self._advance(rec,TaskState.EVIDENCE_PENDING,{"candidate_versions":{k:v["version"] for k,v in candidates.items()}})
             rec=self._advance(rec,TaskState.MERGING)
-            merged=self._data(task_id,"merge_verified_candidates",{"sources":[
+            merged=self._data(task_id,"merge_verified_candidates",{"operation_id":f"pke-merge:{task_id}","sources":[
                 {"artifact_id":payload["artifact_id"],"version":candidates["kernel-a"]["version"]},
                 {"artifact_id":payload["artifact_id"],"version":candidates["kernel-b"]["version"]}],
                 "merged_kernel_id":"kernel-ab","contour_id":payload["merged_contour_id"],"min_confidence":payload["min_confidence"]},"merge")
