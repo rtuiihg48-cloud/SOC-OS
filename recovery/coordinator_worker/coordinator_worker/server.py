@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json,os,socket,struct,threading,stat
+import errno,json,os,socket,struct,threading,stat
 from pathlib import Path
 from .journal import TaskJournal,TaskConflict
 MAX_REQUEST=65536
@@ -14,6 +14,7 @@ class CoordinatorSocketServer:
         self.path=Path(path); self.journal=journal; self.submit_uids=set(submit_uids); self.read_uids=set(read_uids)
         self.socket_gid=socket_gid; self.mode=mode; self.on_submit=on_submit
         self.sock=None; self.stop_event=threading.Event(); self._socket_identity=None
+        self._slots=threading.BoundedSemaphore(32); self._threads=set(); self._threads_lock=threading.Lock()
     @staticmethod
     def peer_uid(conn):
         if not hasattr(socket,"SO_PEERCRED"): raise RuntimeError("Linux SO_PEERCRED required")
@@ -25,9 +26,17 @@ class CoordinatorSocketServer:
             if not self.path.is_socket(): raise RuntimeError("refuse non-socket path")
             probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
             try:
-                probe.settimeout(.2); probe.connect(str(self.path)); raise RuntimeError("socket already active")
-            except OSError:
-                if self.path.lstat().st_uid!=os.geteuid(): raise RuntimeError("stale socket not owned by service UID")
+                probe.settimeout(.2); probe.connect(str(self.path))
+                raise RuntimeError("socket already active")
+            except OSError as exc:
+                if exc.errno not in (errno.ECONNREFUSED, errno.ENOENT):
+                    raise RuntimeError("cannot establish whether existing socket is stale") from exc
+                st=self.path.lstat()
+                if not stat.S_ISSOCK(st.st_mode) or st.st_uid!=os.geteuid():
+                    raise RuntimeError("stale socket is not an owned socket")
+                current=self.path.lstat()
+                if (current.st_dev,current.st_ino)!=(st.st_dev,st.st_ino):
+                    raise RuntimeError("socket path changed during stale-socket check")
                 self.path.unlink()
             finally: probe.close()
         s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
@@ -48,7 +57,20 @@ class CoordinatorSocketServer:
             except OSError:
                 if self.stop_event.is_set(): break
                 raise
-            threading.Thread(target=self._handle,args=(conn,),daemon=True).start()
+            if not self._slots.acquire(blocking=False):
+                conn.close()
+                continue
+            thread=threading.Thread(target=self._handle_and_release,args=(conn,),daemon=True)
+            with self._threads_lock: self._threads.add(thread)
+            thread.start()
+    def _handle_and_release(self,conn):
+        current=threading.current_thread()
+        try:
+            self._handle(conn)
+        finally:
+            self._slots.release()
+            with self._threads_lock: self._threads.discard(current)
+
     def _handle(self,conn):
         with conn:
             try:
