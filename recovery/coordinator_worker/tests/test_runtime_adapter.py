@@ -15,7 +15,7 @@ def test_full_runtime_orchestration_and_idempotent_replay(tmp_path):
             return {"candidate":{"artifact_id":"fact-1","version":1 if kernel=="kernel-a" else 2,"kernel_id":kernel}}
         return {"evidence":{"evidence_id":"e-"+sock,"issuer":"kernel-a" if sock=="/run/a.sock" else "kernel-b"},"subject_hash":"a"*64}
     def data(sock,op,payload,rid):
-        calls.append((sock,op,rid))
+        calls.append((sock,op,rid,payload))
         if op=="merge_verified_candidates": return {"artifact_id":"fact-1","version":3}
         if op=="read_candidate": return {"artifact_id":"fact-1","version":3,"content_hash":"b"*64}
         if op=="publish_candidate_graph": return {"graph_id":"graph-1","version":1}
@@ -28,6 +28,7 @@ def test_full_runtime_orchestration_and_idempotent_replay(tmp_path):
     assert len([x for x in calls if len(x)>1 and x[1] in {"create_candidate","attest_graph"}])==4
     merge_call=next(x for x in calls if len(x)>1 and x[1]=="merge_verified_candidates")
     assert merge_call[2] == "coord-task-1-merge"
+    assert merge_call[3]["operation_id"] == "pke-merge:task-1"
     assert merge_call[0] == "/run/data.sock"
     assert any(x[0] == "/run/data.sock" and x[1] == "merge_verified_candidates" for x in calls)
     assert runtime.execute("task-1",PAYLOAD).version==rec.version
