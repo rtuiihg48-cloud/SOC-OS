@@ -47,7 +47,7 @@ The systemd template is not a deployment approval. `/etc/pke/coordinator.env`, U
 
 ## Current CI and local validation
 
-GitHub Actions run #157 passed for the previous Coordinator scaffold revision (60 recovered HYDRA/PKE tests; 10 Coordinator Worker tests passed, 1 skipped). The execution queue, startup recovery and ingress callback were added after that run and require a fresh CI run before they can be treated as verified.
+GitHub Actions run #212 (ID `52634654434`) passed on branch head `b3df2f907e92a6fccf2952aeddc2c8285eb76748`: 60 recovered HYDRA/PKE tests passed; 22 Coordinator Worker tests passed and 5 were skipped; Python compilation, Coordinator systemd verification and META-CUBE service tests passed. This CI covers the tracked Coordinator package, not the archived runtime, runtime patch artifacts, or real Coordinator-to-kernel socket dispatch.
 
 
 Run from repository root:
