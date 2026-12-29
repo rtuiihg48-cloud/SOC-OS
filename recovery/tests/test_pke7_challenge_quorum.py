@@ -122,6 +122,6 @@ def test_non_completed_worker_result_rejected(tmp_path):
 
 def test_disabled_worker_is_not_counted_toward_quorum(tmp_path):
     d,a,_=setup(tmp_path)
-    a.nodes["w1"].worker.enabled=False
+    a.nodes["w1"].worker.worker.enabled=False
     with pytest.raises(RuntimeError,match="insufficient"):
         ChallengeAwareQuorumScheduler(a,d,kernel_id="kernel-a").execute(Task())
