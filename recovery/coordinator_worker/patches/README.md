@@ -5,11 +5,13 @@ The Coordinator orchestration adapter is implemented, but the archived runtime s
 Two review artifacts are included:
 - `0001-kernel-worker-coordinator-ipc.patch`: worker, systemd, installer and root-owned launch-config changes.
 - `0002-kernel-worker-coordinator-ipc-tests.patch`: adversarial cross-UID socket tests.
+- `0003-data-service-socket-mode-race.patch`: makes the Data Service socket-mode test wait for the final group/mode state rather than observing the secure pre-chmod window.
 
 The proposed bridge uses a dedicated `pke-coordinator-clients` group (GID 61011), distinct from the Data Service client group. Kernel units use it as their primary group so systemd creates runtime directories with group traversal mode 0750; Coordinator receives it as a supplementary group. Worker sockets remain owned by the worker UID, use the dedicated group and mode 0660. SO_PEERCRED still authorizes only the worker's own UID or the exact Coordinator UID (61003). Group membership alone does not authorize a peer. With no explicit Coordinator parameters, the original same-UID-only 0600 behavior remains.
 
 Local validation against an extracted copy of the archived runtime:
 - `0001-kernel-worker-coordinator-ipc.patch` passes `git apply --check` against a clean extraction.
+- `0003-data-service-socket-mode-race.patch` applies cleanly and the corrected Data Service test file passes 19/19 tests.
 - Corrected `0002-kernel-worker-coordinator-ipc-tests.patch` was regenerated from a clean Git diff and passes `git apply --check`.
 - Applied IPC bridge plus tests: 10 Kernel Worker tests passed, including a real two-UID socket test (Coordinator accepted; unrelated UID rejected).
 - The first archive test pass exposed a timing race in the Data Service socket-mode assertion (the test observed the socket between `bind()` and `chmod()`). The Data Service systemd unit uses `UMask=0077`, so the transient socket remains owner-only; the test itself should wait for final mode before asserting.
