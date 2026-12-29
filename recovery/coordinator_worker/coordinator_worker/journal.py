@@ -72,7 +72,7 @@ class TaskJournal:
             """)
     def _db(self):
         db=sqlite3.connect(self.path,timeout=10,isolation_level=None); db.row_factory=sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON"); db.execute("PRAGMA busy_timeout=10000"); return db
+        db.execute("PRAGMA foreign_keys=ON"); db.execute("PRAGMA busy_timeout=10000"); db.execute("PRAGMA synchronous=FULL"); return db
     @staticmethod
     def _json(v): return json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
     @staticmethod
