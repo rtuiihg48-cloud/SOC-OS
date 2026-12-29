@@ -6,6 +6,7 @@ Two review artifacts are included:
 - `0001-kernel-worker-coordinator-ipc.patch`: worker, systemd, installer and root-owned launch-config changes.
 - `0002-kernel-worker-coordinator-ipc-tests.patch`: adversarial cross-UID socket tests.
 - `0003-data-service-socket-mode-race.patch`: makes the Data Service socket-mode test wait for the final group/mode state rather than observing the secure pre-chmod window.
+- `0004-wire-atomic-operation-receipts.patch`: wires the separate idempotent Candidate Store overlay into the runtime Data Service and stable operation IDs into worker/Coordinator clients.
 
 The proposed bridge uses a dedicated `pke-coordinator-clients` group (GID 61011), distinct from the Data Service client group. Kernel units use it as their primary group so systemd creates runtime directories with group traversal mode 0750; Coordinator receives it as a supplementary group. Worker sockets remain owned by the worker UID, use the dedicated group and mode 0660. SO_PEERCRED still authorizes only the worker's own UID or the exact Coordinator UID (61003). Group membership alone does not authorize a peer. With no explicit Coordinator parameters, the original same-UID-only 0600 behavior remains.
 
@@ -23,3 +24,7 @@ These are isolated local results, not CI results for tracked runtime source. The
 The corrected test patch is now executable and applies cleanly. Its helper test denies UIDs distinct from the worker and Coordinator; the actual two-UID test proves the exact Coordinator UID is accepted and another UID is rejected. It does not yet independently instantiate the full production role matrix (peer Kernel, Data Service, Coordinator primary identity and unrelated same-group identity). The bridge is therefore a strong narrow-UID check, not the final adversarial matrix. Remaining adversarial coverage includes same-group UID denials, world-access denial, stale-socket races, parent-directory traversal boundaries and end-to-end Kernel A/B mutual isolation. Cross-database idempotency/reconciliation, target-host UID/GID/filesystem/virtualenv preflight and enforcing MAC policy also remain production gates.
 
 No target host was modified; no installer apply, service installation, enablement or startup occurred.
+
+Atomic receipt patch status:
+- `0004-wire-atomic-operation-receipts.patch` and `runtime_overlay/pke_idempotent_repository.py` remain separate review artifacts; neither is integrated into the archived runtime source in this branch.
+- The overlay's focused tests passed locally in isolated groups, but this does not establish process-kill crash consistency or tracked CI coverage. Revalidate patch applicability against a clean archive extraction before applying it, then run the full fault-injection matrix.
