@@ -102,10 +102,19 @@ class ExecutionEngine:
                 records = records[:max(0, limit)]
         return sorted(records, key=lambda item: (item.created_at, item.id), reverse=True)
 
-    def checkpoints(self, execution_id: str | None = None) -> list[Checkpoint]:
-        values = self.store.read()["checkpoints"]
-        rows = [Checkpoint.model_validate(row) for rows in values.values() for row in rows.values()]
-        return [row for row in rows if execution_id is None or row.execution_id == execution_id]
+    def checkpoints(self, execution_id: str | None = None, tenant_id: int | None = None) -> list[Checkpoint]:
+        """List checkpoints with optional execution and tenant scoping in one store read."""
+        state = self.store.read()
+        executions = state["executions"]
+        rows = []
+        for owner_id, checkpoints in state["checkpoints"].items():
+            if execution_id is not None and owner_id != execution_id:
+                continue
+            owner = executions.get(owner_id)
+            if owner is None or (tenant_id is not None and owner.get("tenant_id") != tenant_id):
+                continue
+            rows.extend(Checkpoint.model_validate(row) for row in checkpoints.values())
+        return rows
 
     def dlq(self) -> list[DeadLetterRecord]:
         return [DeadLetterRecord.model_validate(item) for item in self.store.read()["dlq"].values()]
