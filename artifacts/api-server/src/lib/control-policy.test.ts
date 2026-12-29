@@ -10,6 +10,17 @@ describe("security control plane", () => {
     expect(authorize(admin, "events:ingest", { type: "event", id: "1" }, 7).allowed).toBe(true);
     expect(authorize(admin, "events:ingest", { type: "event", id: "1" }, 8).reasonCode).toBe("TENANT_SCOPE_MISMATCH");
   });
+  it("does not grant global tenant provisioning to tenant-scoped roles", () => {
+    for (const role of ["SOC_ADMIN", "ANALYST", "VIEWER"]) {
+      const principal: Principal = {
+        ...admin,
+        roles: [role],
+        capabilities: capabilitiesForRoles([role]),
+      };
+      expect(principal.capabilities).not.toContain("tenants:provision");
+      expect(authorize(principal, "tenants:provision", { type: "route", id: "/tenants" }, null).allowed).toBe(false);
+    }
+  });
   it("keeps analyst privileges read-oriented and denies privileged operations", () => {
     const analyst: Principal = {
       ...admin,
