@@ -1,0 +1,33 @@
+name: META-CUBE recovery tests
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  meta-cube-service-tests:
+    name: META-CUBE service tests (Replit-independent)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out recovery branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: recovery/python-test-requirements.txt
+
+      - name: Install isolated test dependencies
+        run: python -m pip install -r recovery/python-test-requirements.txt
+
+      - name: Run META-CUBE service tests without Replit or PostgreSQL
+        working-directory: services/meta-cube
+        env:
+          META_CUBE_STORAGE: file
+        run: python -m pytest -q
