@@ -102,10 +102,22 @@ class PKEIdempotentRepositoryFacade:
                 or any(not isinstance(x, str) or len(x) > 512 for x in contradictions)):
             raise RepositoryBoundaryError("invalid contradictions")
 
+        # Workers re-sign an unchanged task with a fresh issued_at after restart.
+        # Bind stable signed claims, excluding issued_at/signature from operation identity.
+        stable_evidence = []
+        for item in evidence:
+            if not isinstance(item, dict) or set(item) != {
+                "evidence_id", "issuer", "subject_hash", "issued_at", "payload", "signature"
+            }:
+                raise RepositoryBoundaryError("invalid evidence envelope")
+            stable_evidence.append({
+                key: item[key] for key in ("evidence_id", "issuer", "subject_hash", "payload")
+            })
         semantic_request = {
             key: value for key, value in payload.items()
-            if key not in {"operation_id", "now"}
+            if key not in {"operation_id", "now", "evidence"}
         }
+        semantic_request["evidence"] = stable_evidence
         request_hash = _request_hash(semantic_request)
 
         # Receipt lookup, version allocation, candidate insert and receipt insert
