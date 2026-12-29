@@ -92,6 +92,7 @@ router.post("/events", requireCapability("events:ingest", singleTenantScope), as
   const last = await db
     .select({ hash: securityEventsTable.hash })
     .from(securityEventsTable)
+    .where(eq(securityEventsTable.tenantId, tenantId))
     .orderBy(desc(securityEventsTable.timestamp))
     .limit(1);
 
@@ -117,6 +118,7 @@ router.post("/events", requireCapability("events:ingest", singleTenantScope), as
   const recentEvents = await db
     .select({ event: securityEventsTable.event })
     .from(securityEventsTable)
+    .where(eq(securityEventsTable.tenantId, tenantId))
     .orderBy(desc(securityEventsTable.timestamp))
     .limit(20);
   const recentTexts = [...recentEvents.map((e) => e.event), event];
