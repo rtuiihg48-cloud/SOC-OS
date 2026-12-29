@@ -48,9 +48,9 @@ describe("Node Exchange key lifecycle database invariants", () => {
     await expect(client.query(
       `INSERT INTO node_exchange_nodes
         (tenant_id,node_id,role,public_key,key_version,status,allowed_peer_ids)
-       VALUES ($1,'NODE-A','WORKER','public-key-v0',0,'SUSPENDED','[]'::jsonb)`,
+       VALUES ($1,'NODE-A','WORKER','public-key-v1-duplicate',1,'SUSPENDED','[]'::jsonb)`,
       [tenantId],
-    )).rejects.toMatchObject({ code: "23514" });
+    )).rejects.toMatchObject({ code: "55000" });
     await client.query("ROLLBACK TO SAVEPOINT non_monotonic_insert");
   });
 
