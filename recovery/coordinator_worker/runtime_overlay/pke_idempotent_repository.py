@@ -261,6 +261,9 @@ class PKEIdempotentRepositoryFacade:
                 ).fetchone()
                 if row is None:
                     raise RepositoryBoundaryError("source candidate not found")
+                actual_hash = hashlib.sha256(row[2].encode("utf-8")).hexdigest()
+                if actual_hash != row[3]:
+                    raise RepositoryBoundaryError("source candidate content hash mismatch")
                 evidence = json.loads(row[5])
                 provenance = json.loads(row[4])
                 contradictions = json.loads(row[7])
