@@ -7,6 +7,7 @@ Source archive: `PKE_WORKING_RUNTIME_INTEGRATION_2026-12-29.zip`
 - ZIP integrity: CRC validation passed; 83 archive entries.
 - Extracted regular files: 72.
 - Per-file SHA-256 manifest: [PKE_RUNTIME_SHA256SUMS.txt](PKE_RUNTIME_SHA256SUMS.txt).
+- Verification: a fresh extraction passed `sha256sum -c` for all 72/72 listed files.
 - Embedded STEP7 source archive: `baseline_source/PKE_STEP7_SOURCE.zip`.
 - Embedded STEP7 archive SHA-256: `20b5926144a8fb24bac363a9cfb3643ae990ac680cac7f093d11baebb2e6af42`.
 - Embedded STEP7 hash matches `baseline_source/PKE_STEP7_SOURCE.sha256`.
