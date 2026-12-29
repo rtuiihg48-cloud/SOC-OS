@@ -1,22 +1,16 @@
-# PKE STEP4/STEP7 controlled recovery import
+# PKE STEP4 recovery implementation
 
-This directory is a **reviewed reconstruction/adaptation**, not a byte-identical
-copy of the original ZIP source. The original archives remain unchanged in the
-ChatGPT Library and are identified by SHA-256 below.
+This directory is a **reviewed reconstruction/adaptation**, not a byte-identical copy of the original ZIP source. Original STEP4/STEP7 archives remain unchanged in the ChatGPT Library.
 
 ## Source archive provenance
 
 - STEP4 PKE evidence graph ZIP: `ERA_ASCF_Core_v0.7.2_MetaVM_Integrated_PKE_EVIDENCE_GRAPH_STEP4.zip`
-  - SHA-256: `99ec44268da2e0f8dbe569889ad9be83a6d3295286f42617c491ae382b991ca8`
+  - SHA-256: `99ec44268da2e0f8fbe569889ad9be83a6d3295286f42617c491ae382b991ca8`
 - STEP7 parallel kernel/security registry ZIP:
   `ERA_ASCF_Core_v0.7.2_MetaVM_Integrated_PARALLEL_KERNEL_SECURITY_REGISTRY_STEP7.zip`
   - SHA-256: `a5cfa0d92f468f1637c0480207e334af4e2c3362871dd61cd658377bde6f5519`
 
-The STEP7 archive was re-materialized read-only and its ZIP entries were inspected.
-It contains the upstream modules `step5/era_core/pke_orchestrator.py`,
-`persistent_knowledge_evolution.py`, `persistent_intelligence_memory.py`,
-and tests `test_pke_orchestrator.py` / `test_pke_secure_execution.py`.
-The current recovery modules are adaptations; do not claim byte identity.
+STEP7 was re-materialized read-only and its entry list inspected. It contains the upstream PKE orchestrator and secure-execution tests, plus support modules such as `distributed_swarm_compute.py` and `security_enforcement.py`. Those support modules have not yet been imported into this PKE_STEP4 package.
 
 ## Included recovery modules
 
@@ -28,6 +22,16 @@ The current recovery modules are adaptations; do not claim byte identity.
 - `pke_orchestrator.py`: local A/B candidate execution, signed graph agreement,
   C merge and explicit quarantine outcomes.
 
+## Important execution limitation
+
+`SecureKernelTaskRunner` is currently a placeholder adaptation: its `run_cycle()`
+imports relative `distributed_swarm_compute` and `security_enforcement` modules
+that are not present in this package. Constructor checks are tested, but end-to-end
+secure dispatch is **not** validated or currently executable from this package.
+Do not use it for production or claim the Identity Trust → MC-SPE → IPC → ARS →
+Verified Compute path is integrated. The missing STEP7 dependency set must be
+imported and tested under a separate `PKE_STEP7` namespace.
+
 ## Trust and runtime limits
 
 - HMAC is a shared-secret prototype, not asymmetric node identity or KMS/HSM.
@@ -38,12 +42,6 @@ The current recovery modules are adaptations; do not claim byte identity.
   independent hosts, hypervisors, operators or physical hardware.
 - SQLite triggers and hashes are application-level controls, not WORM storage,
   tamper-proof persistence or distributed consensus.
-- Secure execution must be integrated through registered Identity Trust → MC-SPE
-  → IPC → the single ARS scheduler → Verified Compute path. Do not enable network
-  discovery or production scheduling from this prototype.
-
-## Validation
-
-The repository CI workflow runs `recovery/tests`. Archive-wide STEP5/STEP6/STEP7
-results recorded in `recovery/PKE_STEP7_AUDIT.md` are separate local test runs.
-A green repository CI run is not production certification.
+- Knowledge merge and graph snapshot use separate SQLite databases and are not
+  one atomic transaction; interrupted cross-store commits need reconciliation.
+- Do not enable network discovery or production scheduling from this prototype.

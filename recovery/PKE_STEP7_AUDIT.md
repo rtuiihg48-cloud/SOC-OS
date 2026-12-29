@@ -1,7 +1,7 @@
 # PKE / Kernel A-B-C — STEP5–STEP7 source audit
 
 Date: 2026-12-29  
-Mode: read-only archive verification and isolated test execution. Original ZIPs remain unchanged.
+Mode: read-only archive verification, isolated tests, and recovery-package review. Original ZIPs remain unchanged.
 
 ## Verified source archives
 
@@ -13,32 +13,36 @@ Mode: read-only archive verification and isolated test execution. Original ZIPs 
 
 ## Full archive test results
 
-Each archive was extracted separately; its complete `step5/tests` suite was run with Python unittest.
-
 | Archive | Tests | Result |
 |---|---:|---|
 | STEP5 | 79 | PASS |
 | STEP6 | 85 | PASS |
 | STEP7 | 93 | PASS |
 
-Command: `PYTHONPATH=. python -m unittest discover -s tests -v`.
+Each archive was extracted separately and its complete `step5/tests` suite run with `PYTHONPATH=. python -m unittest discover -s tests -v`. These are local Linux/Python results, not Windows validation, repository CI for the complete archives, security certification or production-readiness evidence.
 
-These are local Linux/Python results, not Windows validation, repository CI for the full archives, security certification or production-readiness evidence.
+## Recovery package status
 
-## Source selection and recovery import status
+The current `PKE_STEP4/era_core` directory contains reviewed adaptations/reconstructions, not byte-identical STEP7 imports. It provides evidence verification, versioned graph snapshots, candidate evolution, tenant-scoped memory and a local A/B/C orchestration adapter.
 
-STEP7 contains the upstream modules:
-- `step5/era_core/pke_evidence.py`
-- `step5/era_core/pke_knowledge_graph.py`
-- `step5/era_core/persistent_knowledge_evolution.py`
-- `step5/era_core/persistent_intelligence_memory.py`
-- `step5/era_core/pke_orchestrator.py`
-- `step5/tests/test_pke_orchestrator.py`
-- `step5/tests/test_pke_secure_execution.py`
+Repository tests now cover:
+- Evidence subject/signature validation and A/B-to-C versioned merge.
+- Quarantine on content, graph, confidence and contradiction disagreement.
+- Tenant-scoped idempotent event/result storage.
+- SQLite append-only triggers for knowledge and graph versions.
+- Rollback and retry behavior for interrupted SQLite transactions.
 
-The archive was re-materialized read-only and its entry list confirmed. **The files currently in `recovery/library-imports/PKE_STEP4/era_core/` are reviewed adaptations/reconstructions, not byte-identical imports of the STEP7 source.** This distinction is also stated in that directory's README. Original archives are not modified.
+The latest verified CI before the storage-integrity test addition was run #52569432948 on commit `0c7a4d4b80a2511a668c8e6d7e6bea0453637dda`, conclusion SUCCESS. The new storage-integrity test commit and CI trigger update must be validated by the subsequent run.
 
-Current recovery tree includes evidence verification, versioned graph snapshots, candidate evolution, persistent memory, and an A/B/C orchestration adapter. Repository tests cover evidence binding, immutable versions, verified A/B-to-C merge, quarantine on disagreement/low confidence, graph agreement, and tenant-scoped memory behavior.
+## Secure execution integration — NOT COMPLETE
+
+The reconstructed `SecureKernelTaskRunner` currently imports relative modules `.distributed_swarm_compute` and `.security_enforcement` from `PKE_STEP4/era_core`. Those modules are **not present** in that package. The original STEP7 ZIP does contain corresponding support modules under `step5/era_core/`, but they have not yet been imported into the recovery package. Therefore:
+- The constructor/precondition tests do not prove the secure runner can dispatch a task.
+- Do not treat the current `SecureKernelTaskRunner.run_cycle()` as executable or integrated.
+- Do not claim Identity Trust → MC-SPE → IPC → ARS → Verified Compute has passed end-to-end tests in this recovery package.
+- Next import must preserve STEP7 as a separate versioned package and include its complete dependency set, not mix incompatible files into STEP4.
+
+Even in the original archive test fixture, `VerifiedComputeLayer(min_distinct_workers=1)` is used with a single local worker. This demonstrates integrity/flow handling, not independent multi-worker quorum or physical node independence.
 
 ## Security findings and boundaries
 
@@ -47,11 +51,11 @@ Current recovery tree includes evidence verification, versioned graph snapshots,
 3. `create_candidate` accepts unsigned evidence dictionaries. Treat it as migration-only; trusted paths must use `create_verified_candidate`.
 4. Use `merge_verified_candidates` for trust-sensitive merges, not the compatibility merge path.
 5. Kernel A/B orchestration uses local callbacks/threads. Separate task identities do not prove independent hosts, hypervisors, physical nodes or operators.
-6. The original secure-execution fixture uses `VerifiedComputeLayer(min_distinct_workers=1)`; this proves integrity handling, not independent multi-worker quorum.
-7. Confidence is runner-supplied, not a calibrated probability.
-8. SQLite triggers and hashes are application-level controls; a privileged administrator can replace the database/schema.
-9. Task timeout needs explicit scheduler enforcement tests before it can be treated as a hard deadline.
-10. Kernel IDs and secrets must be bound to authenticated BRC registrations before production use.
+6. Confidence is runner-supplied, not a calibrated probability.
+7. SQLite triggers and hashes are application-level controls; a privileged administrator can replace the database/schema.
+8. Task timeout needs explicit scheduler enforcement tests before it can be treated as a hard deadline.
+9. Kernel IDs and secrets must be bound to authenticated BRC registrations before production use.
+10. Knowledge merge and graph snapshot are committed to separate SQLite databases; a failure between these writes can leave an orphan merged candidate. A durable outbox/reconciliation or transactional storage design is required before treating the two writes as atomic.
 
 ## Integration boundary
 
@@ -64,4 +68,4 @@ Current recovery tree includes evidence verification, versioned graph snapshots,
 
 ## Current status
 
-The STEP5–STEP7 archives pass their recorded local test suites. The recovery repository now contains adapted PKE evolution, memory and orchestration modules with tests. GitHub Actions status for the latest recovery commits must be checked separately; do not infer CI success from the archive test totals.
+Archive-wide STEP5/STEP6/STEP7 tests are green as recorded above. PKE evolution, memory, orchestration and storage integrity tests are included in the recovery branch; the newest CI run is required to confirm the newly added tests. Secure execution remains incomplete pending versioned import of STEP7 dependencies and multi-worker identity/quorum hardening.
