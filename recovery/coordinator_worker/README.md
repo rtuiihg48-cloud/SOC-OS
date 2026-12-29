@@ -17,7 +17,7 @@ Lifecycle: RECEIVED → VALIDATED → QUEUED → DISPATCHED → EXECUTING → EV
 
 ## Archived runtime provenance
 
-The source ZIP has been re-verified and its 72 extracted regular files now have a per-file SHA-256 manifest in [`runtime_import/`](runtime_import/ARCHIVE_IMPORT_MANIFEST.md). The embedded STEP7 archive hash matches its manifest. This is a provenance catalog only: the runtime source itself is not yet staged as executable files in this branch.
+The source ZIP has been re-verified and its 72 extracted regular files now have a per-file SHA-256 manifest in [`runtime_import/`](runtime_import/ARCHIVE_IMPORT_MANIFEST.md), plus `verify_manifest.py` for checking a fresh extraction. The embedded STEP7 archive hash matches its manifest. This is a provenance catalog only: the runtime source itself is not yet staged as executable files in this branch. After extraction, run `python recovery/coordinator_worker/runtime_import/verify_manifest.py /path/to/PKE_PROCESS_BOUNDARY` from the repository root.
 
 ## Blocking integration issue — worker IPC and runtime import
 
