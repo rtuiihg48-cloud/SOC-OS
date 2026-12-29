@@ -1,0 +1,1 @@
+"""Recovered MetaCube package namespace."""
