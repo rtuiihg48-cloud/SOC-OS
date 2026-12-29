@@ -200,10 +200,13 @@ def create_app(state_path: str | Path | None = None, redis_adapter: RedisStreamA
     @app.get("/v1/executions", response_model=list[ExecutionView], response_model_by_alias=True)
     async def executions(status: str | None = None, limit: int = Query(default=100, ge=1, le=1000),
                          context: BridgeContext = Depends(require_bridge("execution:read"))) -> list[ExecutionView]:
-        rows = [execution_view(record) for record in engine.list() if record.tenant_id == context.tenant_id]
+        internal_status = None
         if status is not None:
-            rows = [row for row in rows if row.status == status]
-        return rows[:limit]
+            internal_status = next((item.value for item, public in STATUS_MAP.items() if public == status), None)
+            if internal_status is None:
+                return []
+        records = engine.list(tenant_id=context.tenant_id, status=internal_status, limit=limit)
+        return [execution_view(record) for record in records]
 
     @app.get("/v1/executions/{execution_id}", response_model=ExecutionView, response_model_by_alias=True)
     async def execution(execution_id: str, context: BridgeContext = Depends(require_bridge("execution:read"))) -> ExecutionView:
@@ -243,8 +246,12 @@ def create_app(state_path: str | Path | None = None, redis_adapter: RedisStreamA
     @app.get("/v1/dlq", response_model=list[ExecutionView], response_model_by_alias=True)
     async def dlq(limit: int = Query(default=100, ge=1, le=1000),
                   context: BridgeContext = Depends(require_bridge("execution:dlq:operate"))) -> list[ExecutionView]:
-        return [execution_view(record) for record in engine.list()
-                if record.status == ExecutionStatus.DEAD_LETTER and record.tenant_id == context.tenant_id][:limit]
+        records = engine.list(
+            tenant_id=context.tenant_id,
+            status=ExecutionStatus.DEAD_LETTER,
+            limit=limit,
+        )
+        return [execution_view(record) for record in records]
 
     @app.get("/v1/checkpoints", response_model=list[CheckpointView], response_model_by_alias=True)
     async def checkpoints(execution_id: str | None = Query(default=None, alias="executionId"),
@@ -254,10 +261,7 @@ def create_app(state_path: str | Path | None = None, redis_adapter: RedisStreamA
             if record is None or record.tenant_id != context.tenant_id:
                 raise HTTPException(404, "execution not found")
         views: list[CheckpointView] = []
-        for entry in engine.checkpoints(execution_id):
-            owner = engine.get(entry.execution_id)
-            if owner is None or owner.tenant_id != context.tenant_id:
-                continue
+        for entry in engine.checkpoints(execution_id, tenant_id=context.tenant_id):
             state = {"stepId": entry.step_id, "attempt": entry.attempt, "output": entry.output}
             views.append(CheckpointView(id=entry.id, execution_id=entry.execution_id,
                                         completed_steps=[entry.step_id], state=state,

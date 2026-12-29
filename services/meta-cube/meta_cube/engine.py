@@ -84,14 +84,37 @@ class ExecutionEngine:
         raw = self.store.read()["executions"].get(execution_id)
         return ExecutionRecord.model_validate(raw) if raw else None
 
-    def list(self) -> list[ExecutionRecord]:
-        records = [ExecutionRecord.model_validate(value) for value in self.store.read()["executions"].values()]
-        return sorted(records, key=lambda item: item.created_at, reverse=True)
+    def list(self, tenant_id: int | None = None, status: str | ExecutionStatus | None = None,
+             limit: int | None = None) -> list[ExecutionRecord]:
+        """List executions with tenant/status/limit pushdown when supported."""
+        normalized_status = status.value if isinstance(status, ExecutionStatus) else status
+        if hasattr(self.store, "list_executions"):
+            raw = self.store.list_executions(tenant_id=tenant_id, status=normalized_status, limit=limit)  # type: ignore[attr-defined]
+            records = [ExecutionRecord.model_validate(value) for value in raw]
+        else:
+            records = [ExecutionRecord.model_validate(value) for value in self.store.read()["executions"].values()]
+            if tenant_id is not None:
+                records = [item for item in records if item.tenant_id == tenant_id]
+            if normalized_status is not None:
+                records = [item for item in records if item.status.value == normalized_status]
+            records.sort(key=lambda item: (item.created_at, item.id), reverse=True)
+            if limit is not None:
+                records = records[:max(0, limit)]
+        return sorted(records, key=lambda item: (item.created_at, item.id), reverse=True)
 
-    def checkpoints(self, execution_id: str | None = None) -> list[Checkpoint]:
-        values = self.store.read()["checkpoints"]
-        rows = [Checkpoint.model_validate(row) for rows in values.values() for row in rows.values()]
-        return [row for row in rows if execution_id is None or row.execution_id == execution_id]
+    def checkpoints(self, execution_id: str | None = None, tenant_id: int | None = None) -> list[Checkpoint]:
+        """List checkpoints with optional execution and tenant scoping in one store read."""
+        state = self.store.read()
+        executions = state["executions"]
+        rows = []
+        for owner_id, checkpoints in state["checkpoints"].items():
+            if execution_id is not None and owner_id != execution_id:
+                continue
+            owner = executions.get(owner_id)
+            if owner is None or (tenant_id is not None and owner.get("tenant_id") != tenant_id):
+                continue
+            rows.extend(Checkpoint.model_validate(row) for row in checkpoints.values())
+        return rows
 
     def dlq(self) -> list[DeadLetterRecord]:
         return [DeadLetterRecord.model_validate(item) for item in self.store.read()["dlq"].values()]
