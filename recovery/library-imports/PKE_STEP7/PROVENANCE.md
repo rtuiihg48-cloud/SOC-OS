@@ -13,7 +13,7 @@
 
 ## Import progress
 
-Six of the 35 source files are committed under `original/era_core/`. Their Git blob SHA-1 values match the source bytes from the ZIP exactly:
+Seven of the 35 source files are committed under `original/era_core/`. Their Git blob SHA-1 values match the source bytes from the ZIP exactly:
 
 - `adaptive_resource_scheduler.py` — `09b4fbfeacff28d3dd5a632864f1c3e77f33d750`
 - `identity_trust.py` — `50f93e4c38cef3903d14415187b7f9da0f59b934`
@@ -21,8 +21,9 @@ Six of the 35 source files are committed under `original/era_core/`. Their Git b
 - `verified_compute_layer.py` — `c65d79740b16b46487dfb34a7b814c16e83a3c52`
 - `persistent_security_registry.py` — `3ce91fb7ad75c399ec6e67cae03621b0a41b3b5b`
 - `pke_evidence.py` — `0ceaba960d86e5907ffbd71028075a10e08d0086`
+- `persistent_intelligence_memory.py` — `4c83467bed784861a2d84c675b26001cadf9b369` (SHA-256 `6d64b7bc3d9b71cdca8be8c3d4a0a93ae2115aaab81666c5e5fdf9bf09610f98`)
 
-The remaining 29 source files are pending. The package initializer is intentionally not imported yet, so the partial directory is not presented as an installable package.
+The remaining 28 source files are pending. The package initializer is intentionally not imported yet, so the partial directory is not presented as an installable package.
 
 The SHA-256 values below are calculated from each file's bytes inside the original ZIP archive. Destination mapping for the planned source import is `recovery/library-imports/PKE_STEP7/original/era_core/<relative-path>`.
 
