@@ -33,7 +33,7 @@
      parent = Path(listen_path).parent
      if not parent.is_dir():
          raise WorkerError("worker runtime directory is unavailable")
-@@ -229,7 +247,12 @@
+@@ -229,7 +248,11 @@
                  raise WorkerError("worker socket path changed during stale-socket check")
              os.unlink(listen_path)
          srv.bind(listen_path)
@@ -41,13 +41,12 @@
 +        if coordinator_uid is None:
 +            os.chmod(listen_path, 0o600)
 +        else:
-+            # The systemd service primary group owns the socket and runtime directory.
 +            os.chown(listen_path, -1, socket_gid)
 +            os.chmod(listen_path, 0o660)
          srv.listen(8)
          srv.settimeout(1.0)
          while not stop_event.is_set():
-@@ -241,7 +265,8 @@
+@@ -241,7 +264,8 @@
                  conn.settimeout(5.0)
                  try:
                      _, peer_uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
@@ -57,7 +56,7 @@
                          raise WorkerError("task peer UID is not authorized")
                      raw = _read_socket_line(conn)
                      task = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_pairs,
-@@ -301,5 +326,7 @@
+@@ -301,7 +325,9 @@
      parser = argparse.ArgumentParser(prog="pke-kernel-worker")
      parser.add_argument("--socket", required=True, help="trusted Data Service socket")
      parser.add_argument("--credential-name", default="evidence.key")
@@ -66,44 +65,61 @@
 +    parser.add_argument("--coordinator-uid", type=int, help="exact Coordinator UID; requires --socket-gid")
 +    parser.add_argument("--socket-gid", type=int, help="dedicated socket group; requires --coordinator-uid")
      args = parser.parse_args(argv)
-@@ -315,4 +344,5 @@
+     kernel_id = os.environ.get("PKE_KERNEL_ID")
+     if kernel_id not in {"kernel-A", "kernel-B"}:
+@@ -315,7 +341,8 @@
+         signal.signal(signal.SIGTERM, lambda _signum, _frame: stop_event.set())
          signal.signal(signal.SIGINT, lambda _signum, _frame: stop_event.set())
          serve_tasks(args.listen, kernel_id=normalized_id, private_key=key,
 -                    data_socket_path=args.socket, stop_event=stop_event)
 +                    data_socket_path=args.socket, coordinator_uid=args.coordinator_uid,
 +                    socket_gid=args.socket_gid, stop_event=stop_event)
          return 0
+     task = _read_task(sys.stdin)
+     response = execute_task(task, kernel_id=normalized_id, private_key=key,
 --- a/deploy/systemd/pke-kernel-a.service
 +++ b/deploy/systemd/pke-kernel-a.service
-@@ -8,5 +8,5 @@
+@@ -8,7 +8,7 @@
  LoadCredential=evidence.key:/var/lib/pke/keys/kernel-a.ed25519
  Type=simple
  User=pke-kernel-a
 -Group=pke-kernel-a
 +Group=pke-coordinator-clients
  SupplementaryGroups=pke-data-clients
-@@ -44,3 +44,3 @@
+ UMask=0077
+ ExecStart=/usr/bin/python3 /usr/local/libexec/pke-kernel-launcher.py a
+@@ -44,7 +44,7 @@
+ ReadWritePaths=/var/lib/pke/kernel-a /run/pke/kernel-a
  InaccessiblePaths=/var/lib/pke/kernel-b /run/pke/kernel-b /etc/pke/kernel-b.json /var/lib/pke/keys
  RuntimeDirectory=pke/kernel-a
 -RuntimeDirectoryMode=0700
 +RuntimeDirectoryMode=0750
+ StateDirectory=pke/kernel-a
+ StateDirectoryMode=0700
+ TasksMax=64
 --- a/deploy/systemd/pke-kernel-b.service
 +++ b/deploy/systemd/pke-kernel-b.service
-@@ -8,5 +8,5 @@
+@@ -8,7 +8,7 @@
  LoadCredential=evidence.key:/var/lib/pke/keys/kernel-b.ed25519
  Type=simple
  User=pke-kernel-b
 -Group=pke-kernel-b
 +Group=pke-coordinator-clients
  SupplementaryGroups=pke-data-clients
-@@ -44,3 +44,3 @@
+ UMask=0077
+ ExecStart=/usr/bin/python3 /usr/local/libexec/pke-kernel-launcher.py b
+@@ -44,7 +44,7 @@
+ ReadWritePaths=/var/lib/pke/kernel-b /run/pke/kernel-b
  InaccessiblePaths=/var/lib/pke/kernel-a /run/pke/kernel-a /etc/pke/kernel-a.json /var/lib/pke/keys
  RuntimeDirectory=pke/kernel-b
 -RuntimeDirectoryMode=0700
 +RuntimeDirectoryMode=0750
+ StateDirectory=pke/kernel-b
+ StateDirectoryMode=0700
+ TasksMax=64
 --- a/deploy/config/kernel-a.json.example
 +++ b/deploy/config/kernel-a.json.example
-@@ -8,5 +8,7 @@
+@@ -8,7 +8,9 @@
      "--credential-name",
      "evidence.key",
      "--listen",
@@ -112,9 +128,11 @@
 +    "--coordinator-uid", "61003",
 +    "--socket-gid", "61011"
    ],
+   "cwd": "/opt/meta-cube/app",
+   "env": {
 --- a/deploy/config/kernel-b.json.example
 +++ b/deploy/config/kernel-b.json.example
-@@ -8,5 +8,7 @@
+@@ -8,7 +8,9 @@
      "--credential-name",
      "evidence.key",
      "--listen",
@@ -123,9 +141,11 @@
 +    "--coordinator-uid", "61003",
 +    "--socket-gid", "61011"
    ],
+   "cwd": "/opt/meta-cube/app",
+   "env": {
 --- a/deploy/install_pke_isolation.sh
 +++ b/deploy/install_pke_isolation.sh
-@@ -23,8 +23,11 @@
+@@ -23,11 +23,14 @@
    exit 0
  fi
  install -d -o root -g root -m 0755 /etc/pke /etc/pke/trust /usr/local/libexec /opt/meta-cube
@@ -142,14 +162,19 @@
 +    groupadd --system --gid "$gid" "$name"
 +  fi
 +done
-@@ -35,5 +38,5 @@
+ for spec in "pke-kernel-a:61001" "pke-kernel-b:61002" "pke-coordinator:61003"; do
+   name=${spec%%:*}; uid=${spec##*:}
+   if id "$name" >/dev/null 2>&1; then
+@@ -35,7 +38,7 @@
    else
      useradd --system --uid "$uid" --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$name"
    fi
 -  usermod -a -G pke-data-clients "$name"
 +  usermod -a -G pke-data-clients,pke-coordinator-clients "$name"
  done
-@@ -43,5 +46,5 @@
+ if id pke-data-service >/dev/null 2>&1; then
+   [[ "$(id -u pke-data-service)" == "61004" ]] || { echo "UID conflict for pke-data-service" >&2; exit 78; }
+@@ -43,8 +46,8 @@
    useradd --system --uid 61004 --gid pke-data-clients --home-dir /nonexistent --shell /usr/sbin/nologin pke-data-service
  fi
  install -o root -g root -m 0755 "$ROOT/deploy/bin/pke-kernel-launcher.py" /usr/local/libexec/pke-kernel-launcher.py
@@ -157,22 +182,17 @@
 -install -d -o pke-kernel-b -g pke-kernel-b -m 0700 /var/lib/pke/kernel-b /run/pke/kernel-b
 +install -d -o pke-kernel-a -g pke-kernel-a -m 0700 /var/lib/pke/kernel-a
 +install -d -o pke-kernel-b -g pke-kernel-b -m 0700 /var/lib/pke/kernel-b
-@@ -61,5 +64,7 @@
+ install -d -o root -g root -m 0700 /var/lib/pke/keys
+ install -d -o pke-data-service -g pke-data-clients -m 0700 /var/lib/pke/data
+ if [[ ! -e /etc/pke/data-service.json ]]; then
+@@ -61,7 +64,9 @@
  systemctl daemon-reload
  systemd-analyze verify /etc/systemd/system/pke-kernel-a.service /etc/systemd/system/pke-kernel-b.service /etc/systemd/system/pke-data-service.service
  cat <<EOF
 -Installed isolation identities, shared client group, state directories, launcher and units.
--Services are NOT enabled or started. Provision both Ed25519 private keys under
 +Installed isolation identities, Data Service client group, dedicated Coordinator IPC group, state directories, launcher and units.
 +The dedicated pke-coordinator-clients group (GID 61011) is used only for socket traversal;
 +each worker still authenticates the exact Coordinator UID 61003 with SO_PEERCRED.
-+Services are NOT enabled or started. Provision both Ed25519 private keys under
---- a/recovery/coordinator_worker/deploy/systemd/pke-coordinator.service
-+++ b/recovery/coordinator_worker/deploy/systemd/pke-coordinator.service
-@@ -8,5 +8,5 @@
- Type=simple
- User=pke-coordinator
- Group=pke-coordinator
--SupplementaryGroups=pke-data-clients
-+SupplementaryGroups=pke-data-clients pke-coordinator-clients
- WorkingDirectory=/opt/meta-cube/app
+ Services are NOT enabled or started. Provision both Ed25519 private keys under
+ /var/lib/pke/keys (root:root 0600), matching public keys under /etc/pke/trust
+ (root-owned and not group/world-writable), and review /etc/pke/data-service.json.
