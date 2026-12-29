@@ -51,3 +51,35 @@ def test_mismatched_graph_subject_fails_closed(tmp_path):
         kernel_b_socket="/run/b.sock",worker_submit=worker,data_call=data)
     with pytest.raises(Exception): runtime.execute("task-2",PAYLOAD)
     assert journal.get("task-2").state==TaskState.RECOVERY_REQUIRED
+
+
+def test_recovery_reuses_completed_candidate_receipts(tmp_path):
+    counts={"candidate":0,"attest":0,"merge":0}
+    def worker(sock,task):
+        if task["operation"]=="create_candidate":
+            counts["candidate"]+=1
+            kernel="kernel-a" if sock.endswith("a.sock") else "kernel-b"
+            return {"candidate":{"artifact_id":"fact-1","version":1 if kernel=="kernel-a" else 2,"kernel_id":kernel}}
+        counts["attest"]+=1
+        return {"evidence":{"evidence_id":"e-"+sock,"issuer":"kernel-a" if sock.endswith("a.sock") else "kernel-b"},"subject_hash":"a"*64}
+    def data(sock,op,payload,rid):
+        if op=="merge_verified_candidates":
+            counts["merge"]+=1
+            if counts["merge"]==1:
+                raise TimeoutError("simulated response loss after Candidate Store commit")
+            return {"artifact_id":"fact-1","version":3}
+        if op=="read_candidate": return {"content_hash":"b"*64}
+        if op=="publish_candidate_graph": return {"graph_id":"graph-1","version":1}
+        raise AssertionError(op)
+    journal=TaskJournal(tmp_path/"recovery.sqlite")
+    runtime=PKECoordinatorRuntime(journal,actor_uid=61003,data_socket="/run/data.sock",
+        kernel_a_socket="/run/a.sock",kernel_b_socket="/run/b.sock",
+        worker_submit=worker,data_call=data)
+    with pytest.raises(TimeoutError):
+        runtime.execute("task-recovery",PAYLOAD)
+    assert journal.get_operation("task-recovery","pke-candidate:task-recovery.ka.candidate")["status"]=="COMPLETED"
+    assert journal.get_operation("task-recovery","pke-merge:task-recovery")["status"]=="PENDING"
+    result=runtime.execute("task-recovery",PAYLOAD)
+    assert result.state==TaskState.VERIFIED
+    assert counts=={"candidate":2,"attest":2,"merge":2}
+    assert journal.get_operation("task-recovery","pke-merge:task-recovery")["status"]=="COMPLETED"
