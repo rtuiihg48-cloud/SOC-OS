@@ -80,7 +80,7 @@ describe("security control plane", () => {
       role_is_superuser: false, role_owns_audit_records: false,
       role_owns_audit_chain_heads: false,
       can_select_audit_records: true, can_insert_audit_records: true,
-      can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: true,
+      can_select_audit_chain_heads: true, can_insert_audit_chain_heads: true, can_update_audit_chain_heads: true, can_delete_audit_chain_heads: false, can_truncate_audit_chain_heads: false, can_trigger_audit_chain_heads: false,
       can_use_audit_records_sequence: true, can_select_audit_records_sequence: true,
       can_update_audit_records: false, can_delete_audit_records: false, can_truncate_audit_records: false, can_trigger_audit_records: false,
     };
