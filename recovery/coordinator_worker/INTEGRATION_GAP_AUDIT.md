@@ -35,7 +35,7 @@ Local validation against the extracted archive:
 - `systemd-analyze verify` for both kernel units: passed.
 - `bash -n deploy/install_pke_isolation.sh`: passed.
 
-Important: these patch files are review artifacts, not yet applied to a runtime package tracked in this repository. The isolated tests ran against a locally patched extraction of the user's ZIP. The repository still needs the runtime package staged additively, then CI must run the actual source and cross-UID tests. Full Kernel A/B isolation, Data Service UID denial, same-group non-Coordinator denial, world-access denial, and stale-socket adversarial cases remain to be added to the CI test matrix.
+Important: these patch files are review artifacts, not yet applied to a runtime package tracked in this repository. The isolated tests ran against a locally patched extraction of the user's ZIP. The repository still needs the runtime package staged additively, then CI must run the actual source and cross-UID tests. An expanded negative-identity matrix is now present in the review test patch for peer-kernel UID, Coordinator primary UID, Data Service UID and an unrelated same-group UID. That expanded patch artifact has not yet been applied or rerun. Full Kernel A/B mutual isolation, world-access denial, stale-socket race cases and parent-directory traversal boundaries remain to be added to the CI test matrix.
 
 The primary group is used only for socket directory/socket DAC permissions. `SO_PEERCRED` remains the authoritative caller identity check. MAC enforcement (AppArmor/SELinux) is a separate deployment gate.
 
