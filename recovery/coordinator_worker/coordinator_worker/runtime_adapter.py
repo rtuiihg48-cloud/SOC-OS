@@ -69,7 +69,24 @@ class PKECoordinatorRuntime:
         return self.journal.complete_operation(task_id, operation_id, result)
 
     def execute(self,task_id,payload):
-        self._validate(task_id,payload)
+        try:
+            self._validate(task_id,payload)
+        except Exception as exc:
+            # Ingress persists the task before handing it to the executor. If
+            # validation fails, make that durable record terminal instead of
+            # leaving a RECEIVED task to be retried on every service restart.
+            try:
+                existing = self.journal.get(task_id) if isinstance(task_id, str) else None
+                if existing is not None and existing.state == TaskState.RECEIVED:
+                    self.journal.transition(
+                        task_id, existing.version, TaskState.REJECTED, self.actor_uid,
+                        detail={"reason": "input_validation_failed",
+                                "exception_type": type(exc).__name__},
+                        error="input_validation_failed",
+                    )
+            except Exception:
+                pass
+            raise
         rec,created=self.journal.submit(task_id,payload,self.actor_uid)
         if rec.state in {TaskState.VERIFIED,TaskState.REJECTED,TaskState.FAILED,TaskState.CANCELLED}: return rec
         if not created:
