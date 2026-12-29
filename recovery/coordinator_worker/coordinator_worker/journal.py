@@ -51,10 +51,10 @@ class TaskJournal:
               request_hash TEXT NOT NULL,
               status TEXT NOT NULL CHECK(status IN ('PENDING','COMPLETED')),
               result_json TEXT,
-              CHECK((status='PENDING' AND result_json IS NULL) OR (status='COMPLETED' AND result_json IS NOT NULL)),
               created_at REAL NOT NULL,
               updated_at REAL NOT NULL,
-              PRIMARY KEY(task_id,operation_id)
+              PRIMARY KEY(task_id,operation_id),
+              CHECK((status='PENDING' AND result_json IS NULL) OR (status='COMPLETED' AND result_json IS NOT NULL))
             );
             CREATE INDEX IF NOT EXISTS task_operations_status_idx ON task_operations(task_id,status);
             CREATE TRIGGER IF NOT EXISTS task_operations_identity_immutable
