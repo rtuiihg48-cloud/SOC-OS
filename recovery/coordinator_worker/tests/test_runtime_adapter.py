@@ -96,3 +96,54 @@ def test_invalid_persisted_ingress_task_is_terminally_rejected(tmp_path):
     with pytest.raises(ValueError):
         runtime.execute("invalid-task", {"unexpected": True})
     assert journal.get("invalid-task").state == TaskState.REJECTED
+
+
+@pytest.mark.parametrize("bad_candidate", [
+    {"artifact_id":"fact-1","version":True,"kernel_id":"kernel-a"},
+    {"artifact_id":"fact-1","version":0,"kernel_id":"kernel-a"},
+    {"artifact_id":"fact-1","version":1,"kernel_id":"kernel-b"},
+])
+def test_invalid_kernel_candidate_response_is_rejected(tmp_path,bad_candidate):
+    def worker(sock,task):
+        if task["operation"]=="create_candidate":
+            if sock.endswith("a.sock"):
+                return {"candidate":bad_candidate}
+            return {"candidate":{"artifact_id":"fact-1","version":2,"kernel_id":"kernel-b"}}
+        raise AssertionError("attestation must not run")
+    journal=TaskJournal(tmp_path/"journal.sqlite")
+    runtime=PKECoordinatorRuntime(journal,actor_uid=61003,data_socket="/run/data.sock",
+        kernel_a_socket="/run/a.sock",kernel_b_socket="/run/b.sock",
+        worker_submit=worker,data_call=lambda *_: {})
+    with pytest.raises(Exception):
+        runtime.execute("bad-candidate",PAYLOAD)
+    assert journal.get("bad-candidate").state==TaskState.RECOVERY_REQUIRED
+
+
+def test_invalid_attestation_identity_is_rejected_before_publication(tmp_path):
+    def worker(sock,task):
+        kernel="kernel-a" if sock.endswith("a.sock") else "kernel-b"
+        if task["operation"]=="create_candidate":
+            return {"candidate":{"artifact_id":"fact-1","version":1 if kernel=="kernel-a" else 2,"kernel_id":kernel}}
+        return {"evidence":{"evidence_id":"wrong-id","issuer":kernel},"subject_hash":"a"*64}
+    def data(sock,op,payload,rid):
+        if op=="merge_verified_candidates": return {"artifact_id":"fact-1","version":3}
+        if op=="read_candidate": return {"artifact_id":"fact-1","version":3,"content_hash":"b"*64}
+        raise AssertionError("publication must not run")
+    journal=TaskJournal(tmp_path/"journal.sqlite")
+    runtime=PKECoordinatorRuntime(journal,actor_uid=61003,data_socket="/run/data.sock",
+        kernel_a_socket="/run/a.sock",kernel_b_socket="/run/b.sock",
+        worker_submit=worker,data_call=data)
+    with pytest.raises(Exception):
+        runtime.execute("bad-attestation",PAYLOAD)
+    assert journal.get("bad-attestation").state==TaskState.RECOVERY_REQUIRED
+
+
+def test_task_payload_size_is_bounded_before_dispatch(tmp_path):
+    payload={**PAYLOAD,"content":{"oversized":"x"*(50*1024)}}
+    journal=TaskJournal(tmp_path/"journal.sqlite")
+    runtime=PKECoordinatorRuntime(journal,actor_uid=61003,data_socket="/run/data.sock",
+        kernel_a_socket="/run/a.sock",kernel_b_socket="/run/b.sock",
+        worker_submit=lambda *_: (_ for _ in ()).throw(AssertionError("must not dispatch")),
+        data_call=lambda *_: {})
+    with pytest.raises(ValueError,match="48 KiB"):
+        runtime.execute("oversized-task",payload)
