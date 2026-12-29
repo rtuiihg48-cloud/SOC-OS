@@ -17,6 +17,6 @@ Local validation against an extracted copy of the user's archive:
 
 These are isolated local results, not CI results for tracked runtime source. The patches are review artifacts and have not yet been applied to the runtime package in this repository. The runtime package itself is not yet staged. CI must run the applied source before the bridge can be considered integrated.
 
-Remaining adversarial coverage includes peer-kernel denial, Data Service UID denial, unrelated same-group UID denial, world-access denial and stale-socket cases. Cross-database idempotency/reconciliation, target-host UID/GID/filesystem/virtualenv preflight and enforcing MAC policy also remain production gates.
+An expanded negative-identity matrix has now been added to the review test patch: peer-kernel UID, Coordinator primary UID, Data Service UID and an unrelated same-group UID are explicitly denied even when the test client is granted the socket GID. This expanded patch artifact has not yet been applied or rerun. Remaining adversarial coverage includes world-access denial, stale-socket races, parent-directory traversal boundaries and end-to-end Kernel A/B mutual isolation. Cross-database idempotency/reconciliation, target-host UID/GID/filesystem/virtualenv preflight and enforcing MAC policy also remain production gates.
 
 No target host was modified; no installer apply, service installation, enablement or startup occurred.
