@@ -91,3 +91,26 @@ The actual process-kill test proves that a merge may commit while the Data Servi
 ## Safety / provenance
 
 The archive was only extracted into an isolated temporary directory. The embedded STEP7 originals and source checksum manifest were not edited. No GitHub `main`, recovery base, STEP7 original, user host, service, or device was changed. The runtime archive remains unstaged as executable source in the branch. PKE remains non-production.
+
+
+## Additive recovery implementation — local overlay validation
+
+An additive facade is now implemented under `runtime_overlay/pke_idempotent_repository.py`. It creates `pke_operation_receipts` in the existing Candidate Store database and commits each receipt in the same `BEGIN IMMEDIATE` transaction as its immutable candidate version. STEP7 files and schema are not edited.
+
+The corresponding wiring patch supplies stable operation IDs:
+- Kernel Worker candidate creation: `pke-candidate:<worker-task-id>`;
+- Coordinator merge: `pke-merge:<coordinator-task-id>` (or an explicit persisted operation ID).
+
+Worker and Coordinator RPC calls use fresh transport request IDs on each attempt. This matters because a stale Data Service request-journal row correctly blocks replay of the same transport request ID before it can reach the repository. The stable repository operation ID is the authoritative deduplication key.
+
+The create-operation hash includes all semantic fields and stable evidence claims (`evidence_id`, `issuer`, `subject_hash`, `payload`), but excludes the trusted server timestamp and volatile evidence `issued_at` / `signature` fields. This allows a restarted worker to re-sign the same task without changing its logical operation identity. The first attempt must pass full signature verification before the candidate and receipt commit.
+
+Local validation against a clean archive extraction, with the overlay applied:
+
+```
+50 passed in 29.59s
+```
+
+The focused overlay tests additionally cover concurrent duplicate merge submissions, operation-ID payload collisions, fresh-signature retry, and receipt persistence after reopening the repository database. The three-UID runtime integration test retries the same merge operation under a new transport/task request and confirms the same version 3 is returned rather than creating version 4.
+
+This is a locally validated additive overlay and patch, not yet a tracked executable copy of the complete archived runtime package. The patch still requires CI execution against the exact archived source and independent review before production use.
