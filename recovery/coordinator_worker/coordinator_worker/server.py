@@ -1,0 +1,75 @@
+from __future__ import annotations
+import json,os,socket,struct,threading
+from pathlib import Path
+from .journal import TaskJournal,TaskConflict
+MAX_REQUEST=65536
+
+class CoordinatorSocketServer:
+    """Local JSONL IPC authenticated with Linux SO_PEERCRED."""
+    def __init__(self,path,journal:TaskJournal,submit_uids:set[int],read_uids:set[int],socket_gid:int,mode=0o660):
+        self.path=Path(path); self.journal=journal; self.submit_uids=set(submit_uids); self.read_uids=set(read_uids)
+        self.socket_gid=socket_gid; self.mode=mode; self.sock=None; self.stop_event=threading.Event()
+    @staticmethod
+    def peer_uid(conn):
+        if not hasattr(socket,"SO_PEERCRED"): raise RuntimeError("Linux SO_PEERCRED required")
+        raw=conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i"))
+        _pid,uid,_gid=struct.unpack("3i",raw); return uid
+    def bind(self):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        if self.path.exists() or self.path.is_symlink():
+            if not self.path.is_socket(): raise RuntimeError("refuse non-socket path")
+            probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+            try:
+                probe.settimeout(.2); probe.connect(str(self.path)); raise RuntimeError("socket already active")
+            except OSError:
+                if self.path.lstat().st_uid!=os.geteuid(): raise RuntimeError("stale socket not owned by service UID")
+                self.path.unlink()
+            finally: probe.close()
+        s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.bind(str(self.path))
+        os.chown(self.path,os.geteuid(),self.socket_gid); os.chmod(self.path,self.mode); s.listen(64); s.settimeout(.5); self.sock=s
+    def serve_forever(self):
+        if self.sock is None: self.bind()
+        while not self.stop_event.is_set():
+            try: conn,_=self.sock.accept()
+            except socket.timeout: continue
+            except OSError:
+                if self.stop_event.is_set(): break
+                raise
+            threading.Thread(target=self._handle,args=(conn,),daemon=True).start()
+    def _handle(self,conn):
+        with conn:
+            try:
+                conn.settimeout(5); uid=self.peer_uid(conn); data=bytearray()
+                while len(data)<=MAX_REQUEST:
+                    chunk=conn.recv(min(4096,MAX_REQUEST+1-len(data)))
+                    if not chunk: break
+                    data.extend(chunk)
+                    if b"\n" in data: break
+                if len(data)>MAX_REQUEST or b"\n" not in data: return self.reply(conn,{"ok":False,"error":"invalid_or_oversized_request"})
+                req=json.loads(bytes(data).split(b"\n",1)[0].decode())
+                if not isinstance(req,dict): raise ValueError("object required")
+                action=req.get("action")
+                if action=="submit":
+                    if uid not in self.submit_uids: raise PermissionError("submit_denied")
+                    rec,created=self.journal.submit(req.get("task_id"),req.get("payload"),uid)
+                    return self.reply(conn,{"ok":True,"created":created,"task":self.serialize(rec)})
+                if action=="status":
+                    if uid not in self.read_uids: raise PermissionError("read_denied")
+                    return self.reply(conn,{"ok":True,"task":self.serialize(self.journal.get(req.get("task_id","")))})
+                raise ValueError("unsupported_action")
+            except PermissionError as e: self.reply(conn,{"ok":False,"error":str(e)})
+            except TaskConflict as e: self.reply(conn,{"ok":False,"error":"task_conflict","detail":str(e)})
+            except (ValueError,TypeError,json.JSONDecodeError) as e: self.reply(conn,{"ok":False,"error":"invalid_request","detail":str(e)[:200]})
+            except Exception: self.reply(conn,{"ok":False,"error":"internal_error"})
+    @staticmethod
+    def serialize(r):
+        if r is None:return None
+        return {"task_id":r.task_id,"payload_hash":r.payload_hash,"payload":r.payload,"state":r.state.value,"created_at":r.created_at,"updated_at":r.updated_at,"version":r.version,"result":r.result,"error":r.error}
+    @staticmethod
+    def reply(conn,value): conn.sendall(json.dumps(value,separators=(",",":")).encode()+b"\n")
+    def close(self):
+        self.stop_event.set()
+        if self.sock:self.sock.close(); self.sock=None
+        try:
+            if self.path.is_socket() and self.path.lstat().st_uid==os.geteuid(): self.path.unlink()
+        except FileNotFoundError: pass
