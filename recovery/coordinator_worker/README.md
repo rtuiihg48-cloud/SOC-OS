@@ -26,6 +26,9 @@ The existing worker signs the content and metadata supplied to it. It does not i
 
 ## Cross-database crash recovery
 
+Deterministic defect reproductions for lost merge responses and post-response Coordinator interruption are documented in [CRASH_RECOVERY_REPRODUCTION.md](CRASH_RECOVERY_REPRODUCTION.md) and implemented in `tests/test_crash_recovery_gaps.py`. These tests intentionally assert duplicate side effects to expose the current unsafe replay behavior; they are not a passing safety guarantee.
+
+
 The candidate create/merge operations still lack atomic operation receipts. The additive design proposal in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md) defines same-database receipts, deterministic operation IDs, recovery rules and an eight-point fault-injection matrix. This is a design document, not an implementation or passing test result.
 
 ## Host and deployment boundary
