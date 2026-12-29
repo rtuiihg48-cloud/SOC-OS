@@ -1,22 +1,16 @@
-# PKE_STEP7 worker identity adapter
+# PKE_STEP7 worker binding and attestation adapter
 
-This additive adapter binds a worker identifier to a kernel, tenant, and SHA-256
-fingerprint of a >=256-bit shared secret. Registration and per-task proofs are
-HMAC-SHA256 domain-separated messages. The raw secret is never stored in SQLite.
+The adapter layer is separate from the original STEP4 and STEP7 source modules.
 
-`NodeBoundScheduler` constrains the existing ARS scheduler to exactly one
-registered worker for a kernel/task and checks the returned node identity.
-Revocation is persistent and fail-closed. The adapter is intentionally separate
-from the original STEP4 package and does not modify original STEP7 source.
+- `WorkerAttestationDirectory` binds worker ID, kernel ID and tenant ID to an Ed25519 public key.
+- `WorkerAttestedRuntime` signs task result metadata with a private key held by the worker runtime.
+- `KernelBoundIPCAdapter` uses a context-local placement constraint so the original IPC gateway's `scheduler.execute(task)` call is routed only to the worker assigned to the authenticated kernel. It verifies the worker's Ed25519 result signature after IPC dispatch.
+- Revocation is persistent and fail-closed. Kernel A/B must resolve to different worker IDs.
+
+The original IPC gateway and ARS implementation are not modified.
 
 ## Security boundary
 
-This is a local prototype control, not proof of physical worker independence.
-Distinct worker IDs and HMAC keys can still be operated by one host or one
-administrator. HMAC verification also requires shared-secret custody. Production
-requires asymmetric device identities, hardware-backed key protection, trusted
-attestation bound to registered device identity, anti-replay challenges, durable
-revocation distribution, and a multi-host quorum test.
+This proves possession of a registered signing key by the worker runtime and binds the result to task ID, worker ID, status and output hash. It does **not** prove a distinct physical host, secure boot, hypervisor isolation, or hardware-backed key custody. Two worker processes can still run on one machine. Production requires device-bound keys, remote attestation, revocation distribution, independent-host evidence and a multi-host failure/quorum test.
 
-The SQLite registry is single-host state, not distributed consensus. Do not use
-this adapter to authorize production workloads or network discovery.
+The original IPC gateway verifies one result per dispatch. Its verifier must be configured for one-worker integrity checking in this topology; cross-kernel independence is checked separately by PKE. This is not a two-vote quorum for the same task.
