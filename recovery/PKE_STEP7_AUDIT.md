@@ -11,31 +11,23 @@ Mode: read-only extraction and test execution in an isolated temporary directory
 - `step5/era_core/pke_knowledge_graph.py` — append-only versioned SQLite graph snapshots.
 - `step5/era_core/persistent_knowledge_evolution.py` — immutable candidate versions, evidence-gated merge, A/B contour metadata.
 - `step5/era_core/pke_orchestrator.py` — Kernel A/B candidate execution, disagreement/contradiction/confidence quarantine, graph agreement, Kernel C merge, and optional SecureKernelTaskRunner.
-- `step5/tests/test_pke_evidence_graph.py`
-- `step5/tests/test_pke_orchestrator.py`
+- Related tests: `test_pke_evidence_graph.py`, `test_pke_orchestrator.py`, and `test_pke_secure_execution.py`.
 
-The four source files are byte-identical in STEP5, STEP6, and STEP7 for the evidence and graph modules. STEP7 contains the newest orchestrator variant among these archives and is the source of record for the next import. STEP5 and STEP6 orchestrator hashes differ; do not merge files by filename alone.
+The evidence and graph modules are byte-identical in STEP5, STEP6, and STEP7. Orchestrator variants differ; STEP7 is the source of record for the next import. Do not merge files by filename alone.
 
 ## Local verification
 
-The six selected source/test files were extracted without modifying the source archive. A minimal package initializer exposed only the four selected modules; this avoids accidentally importing unrelated subsystems.
+The full STEP7 archive was extracted to a temporary directory without modifying the Library source. The entire Python test directory was executed:
 
-Command:
 ```sh
 PYTHONPATH=. python -m unittest discover -s tests -v
 ```
 
-Result: **12/12 tests passed**.
+<badge>93/93 tests passed</badge>
 
-Coverage includes:
-- HMAC evidence signature, issuer trust, timestamp age/skew and content-hash binding.
-- Rejection of tampered, stale, untrusted, and subject-mismatched evidence.
-- Verified candidate creation and source-kernel signer enforcement.
-- Append-only graph history and validation of node/edge evidence references.
-- A/B agreement and C merge, including graph snapshot creation.
-- Quarantine on content disagreement, graph disagreement, contradictions, low confidence, and malformed runner output.
+This includes the PKE graph/evidence tests, Kernel A/B/C orchestration tests, secure execution path, HCK→PKE integration, Identity Trust, security enforcement, ARS, verified compute, memory, and the remaining STEP7 ERA modules. Runtime: 2.779 seconds in the current Linux/Python environment.
 
-This test run is a local extraction check, not yet the GitHub Actions result for this source set.
+The earlier isolated run of the six PKE source/test files also passed 12/12. These are local archive tests, not GitHub Actions tests for the full STEP7 source tree, not Windows validation, and not production certification.
 
 ## Security and architecture findings
 
@@ -44,7 +36,7 @@ This test run is a local extraction check, not yet the GitHub Actions result for
 3. **Legacy unsigned candidate API remains exposed.** `create_candidate` accepts evidence dictionaries without verifying them. Security-sensitive callers must use `create_verified_candidate`; API-level policy should eventually make the unsigned path migration-only or remove it in a separately reviewed version.
 4. **Verified merge is stronger than ordinary merge.** `merge_verified_candidates` re-verifies evidence and requires a candidate's own kernel signer. Do not call `merge_candidates` directly for trust-sensitive merges.
 5. **A/B execution is not hardware independence.** `KernelABCOrchestrator` accepts local callbacks. `SecureKernelTaskRunner` uses a local thread pool and routes through an injected IPC/ARS gateway, but separate task identities/threads do not prove separate hosts, hypervisors, physical nodes, or independent operators.
-6. **Quorum is not established by one worker.** The existing secure-execution test fixture uses `VerifiedComputeLayer(min_distinct_workers=1)`; it proves integrity handling, not independent multi-worker quorum.
+6. **Quorum is not established by one worker.** The secure-execution test fixture uses `VerifiedComputeLayer(min_distinct_workers=1)`; it proves integrity handling, not independent multi-worker quorum. The separate default verifier supports a two-worker minimum, but production wiring must enforce it.
 7. **Confidence is an input value.** The 0–1 confidence field is supplied by the runner. It is not a calibrated probability or a statistically validated confidence estimate.
 8. **SQLite immutability is application-level.** UPDATE/DELETE triggers and content hashes detect ordinary mutation, but a privileged filesystem/database administrator can replace the DB or schema. This is not tamper-proof storage or distributed consensus.
 9. **Task timeout needs enforcement proof.** The runner puts a timeout value into the TaskSpec; the scheduler's actual enforcement must be separately tested before treating it as a hard execution deadline.
@@ -61,4 +53,4 @@ This test run is a local extraction check, not yet the GitHub Actions result for
 
 ## Status
 
-The selected PKE source is audited and locally tested, but **not yet imported into the GitHub recovery source tree** in this commit. This report deliberately records the test evidence and risks before the source import. Original archives and existing repository files remain untouched.
+The selected PKE source has passed the full 93-test STEP7 archive suite, but **has not yet been imported into the GitHub recovery source tree**. The next recovery change should import the exact STEP7 source modules and selected tests additively, then wire them into CI. Original archives and existing repository files remain untouched.
