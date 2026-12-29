@@ -20,7 +20,7 @@ index 48b27e5..0f22356 100644
 +    if task["operation"] == "merge_verified_candidates":
 +        payload.setdefault("operation_id", f"pke-merge:{task['task_id']}")
 +    result = call_service(args.socket, task["operation"], payload,
-+                          request_id=f"coordinator-{task['task_id']}-{uuid.uuid4().hex}")
++                          request_id=f"coordinator-{uuid.uuid4().hex}")
      sys.stdout.write(json.dumps({"status": "completed", "task_id": task["task_id"],
                                   "operation": task["operation"], "result": result},
                                  sort_keys=True, separators=(",", ":"), ensure_ascii=False,
@@ -61,7 +61,7 @@ index 2349be9..c53c229 100644
                     "confidence": float(confidence), "contradictions": []}
          result = call_service(socket_path, "create_verified_candidate", payload,
 -                              request_id=f"worker-{task_id}")
-+                              request_id=f"worker-{task_id}-{__import__('uuid').uuid4().hex}")
++                              request_id=f"worker-{__import__('uuid').uuid4().hex}")
          return {"task_id": task_id, "kernel_id": kernel_id, "status": "completed", "candidate": result}
  
      if operation == "attest_graph":
