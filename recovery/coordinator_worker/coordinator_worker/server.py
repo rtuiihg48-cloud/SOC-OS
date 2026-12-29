@@ -1,14 +1,19 @@
 from __future__ import annotations
-import json,os,socket,struct,threading
+import json,os,socket,struct,threading,stat
 from pathlib import Path
 from .journal import TaskJournal,TaskConflict
 MAX_REQUEST=65536
 
 class CoordinatorSocketServer:
     """Local JSONL IPC authenticated with Linux SO_PEERCRED."""
-    def __init__(self,path,journal:TaskJournal,submit_uids:set[int],read_uids:set[int],socket_gid:int,mode=0o660):
+    def __init__(self,path,journal:TaskJournal,submit_uids:set[int],read_uids:set[int],socket_gid:int,mode=0o660,on_submit=None):
+        if isinstance(socket_gid,bool) or not isinstance(socket_gid,int) or socket_gid<0:
+            raise ValueError("socket_gid must be a non-negative integer")
+        if isinstance(mode,bool) or not isinstance(mode,int) or mode<0 or mode>0o777 or mode&0o007:
+            raise ValueError("socket mode must not grant world permissions")
         self.path=Path(path); self.journal=journal; self.submit_uids=set(submit_uids); self.read_uids=set(read_uids)
-        self.socket_gid=socket_gid; self.mode=mode; self.sock=None; self.stop_event=threading.Event()
+        self.socket_gid=socket_gid; self.mode=mode; self.on_submit=on_submit
+        self.sock=None; self.stop_event=threading.Event(); self._socket_identity=None
     @staticmethod
     def peer_uid(conn):
         if not hasattr(socket,"SO_PEERCRED"): raise RuntimeError("Linux SO_PEERCRED required")
@@ -25,8 +30,16 @@ class CoordinatorSocketServer:
                 if self.path.lstat().st_uid!=os.geteuid(): raise RuntimeError("stale socket not owned by service UID")
                 self.path.unlink()
             finally: probe.close()
-        s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.bind(str(self.path))
-        os.chown(self.path,os.geteuid(),self.socket_gid); os.chmod(self.path,self.mode); s.listen(64); s.settimeout(.5); self.sock=s
+        s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        old_umask=os.umask((~self.mode)&0o777)
+        try:
+            s.bind(str(self.path))
+        finally:
+            os.umask(old_umask)
+        os.chown(self.path,os.geteuid(),self.socket_gid); os.chmod(self.path,self.mode)
+        st=self.path.lstat()
+        self._socket_identity=(st.st_dev,st.st_ino)
+        s.listen(64); s.settimeout(.5); self.sock=s
     def serve_forever(self):
         if self.sock is None: self.bind()
         while not self.stop_event.is_set():
@@ -52,7 +65,10 @@ class CoordinatorSocketServer:
                 if action=="submit":
                     if uid not in self.submit_uids: raise PermissionError("submit_denied")
                     rec,created=self.journal.submit(req.get("task_id"),req.get("payload"),uid)
-                    return self.reply(conn,{"ok":True,"created":created,"task":self.serialize(rec)})
+                    scheduled=False
+                    if self.on_submit is not None:
+                        scheduled=bool(self.on_submit(rec.task_id,rec.payload))
+                    return self.reply(conn,{"ok":True,"created":created,"scheduled":scheduled,"task":self.serialize(rec)})
                 if action=="status":
                     if uid not in self.read_uids: raise PermissionError("read_denied")
                     return self.reply(conn,{"ok":True,"task":self.serialize(self.journal.get(req.get("task_id","")))})
@@ -71,5 +87,8 @@ class CoordinatorSocketServer:
         self.stop_event.set()
         if self.sock:self.sock.close(); self.sock=None
         try:
-            if self.path.is_socket() and self.path.lstat().st_uid==os.geteuid(): self.path.unlink()
+            st=self.path.lstat()
+            if (stat.S_ISSOCK(st.st_mode) and st.st_uid==os.geteuid()
+                    and self._socket_identity==(st.st_dev,st.st_ino)):
+                self.path.unlink()
         except FileNotFoundError: pass
