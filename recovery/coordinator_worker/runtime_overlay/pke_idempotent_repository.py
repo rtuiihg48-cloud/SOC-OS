@@ -48,6 +48,16 @@ class PKEIdempotentRepositoryFacade:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS pke_operation_receipts_no_update
+                BEFORE UPDATE ON pke_operation_receipts
+                BEGIN SELECT RAISE(ABORT,'operation receipts are immutable'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS pke_operation_receipts_no_delete
+                BEFORE DELETE ON pke_operation_receipts
+                BEGIN SELECT RAISE(ABORT,'operation receipts are append only'); END
+            """)
 
     def handlers(self):
         return {
