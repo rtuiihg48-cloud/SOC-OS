@@ -26,6 +26,10 @@ def test_full_runtime_orchestration_and_idempotent_replay(tmp_path):
     rec=runtime.execute("task-1",PAYLOAD)
     assert rec.state==TaskState.VERIFIED and rec.result=={"graph_id":"graph-1","version":1}
     assert len([x for x in calls if len(x)>1 and x[1] in {"create_candidate","attest_graph"}])==4
+    merge_call=next(x for x in calls if len(x)>1 and x[1]=="merge_verified_candidates")
+    assert merge_call[2] == "coord-task-1-merge"
+    assert merge_call[0] == "/run/data.sock"
+    assert any(x[0] == "/run/data.sock" and x[1] == "merge_verified_candidates" for x in calls)
     assert runtime.execute("task-1",PAYLOAD).version==rec.version
 
 def test_mismatched_graph_subject_fails_closed(tmp_path):
