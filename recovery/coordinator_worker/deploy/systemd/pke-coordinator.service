@@ -6,7 +6,7 @@ After=local-fs.target
 Type=simple
 User=pke-coordinator
 Group=pke-coordinator
-SupplementaryGroups=pke-ipc
+SupplementaryGroups=pke-data-clients
 WorkingDirectory=/opt/meta-cube/app
 Environment=PYTHONPATH=/opt/meta-cube/app/recovery/coordinator_worker
 EnvironmentFile=/etc/pke/coordinator.env
@@ -30,8 +30,9 @@ RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
 StateDirectory=pke-coordinator
 StateDirectoryMode=0700
-RuntimeDirectory=pke-coordinator:pke-ipc
+RuntimeDirectory=pke-coordinator
 RuntimeDirectoryMode=0750
+RuntimeDirectoryGroup=pke-data-clients
 ReadWritePaths=/var/lib/pke-coordinator /run/pke-coordinator
 
 [Install]
