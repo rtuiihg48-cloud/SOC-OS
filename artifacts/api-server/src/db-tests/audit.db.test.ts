@@ -112,6 +112,26 @@ describe("audit chain database integration", () => {
     await appendAudit(tx, { tenantId, principal, action: "two", targetType: "event", targetId: "2", decision: "COMMITTED", reasonCode: "TEST", correlationId: "two", occurredAt: new Date("2026-01-02T00:00:00Z") });
     expect(await verifyAudit(tx, tenantId, new Date("2026-01-02T00:00:00Z"))).toMatchObject({ valid: true, checked: 1 });
   });
+  it("verifies time ranges across interleaved backdated audit records", async () => {
+    const tenantId = 999_007;
+    principal.tenantIds = [tenantId];
+    const records = [
+      ["one", "2026-01-01T00:00:00Z"],
+      ["two", "2026-01-02T00:00:00Z"],
+      ["three", "2026-01-01T12:00:00Z"],
+      ["four", "2026-01-02T12:00:00Z"],
+    ] as const;
+    for (const [action, timestamp] of records) {
+      await appendAudit(tx, {
+        tenantId, principal, action, targetType: "event", targetId: action,
+        decision: "COMMITTED", reasonCode: "TEST", correlationId: action,
+        occurredAt: new Date(timestamp),
+      });
+    }
+    expect(await verifyAudit(
+      tx, tenantId, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T23:59:59Z"),
+    )).toMatchObject({ valid: true, checked: 3 });
+  });
   it("detects a mismatched chain head and a truncated tail", async () => {
     const tenantId = 999_003;
     principal.tenantIds = [tenantId];
