@@ -1,4 +1,5 @@
 import concurrent.futures
+import sqlite3
 import hashlib
 import json
 import sys
@@ -142,6 +143,37 @@ class IdempotentRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(first, reopened.merge_verified_candidates(payload))
         self.assertEqual(len(reopened_store.history("fact")), 3)
+
+    def test_receipt_insert_failure_rolls_back_candidate_and_merge(self):
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("""
+                CREATE TRIGGER fail_create_receipt
+                BEFORE INSERT ON pke_operation_receipts
+                WHEN NEW.operation='create_verified_candidate'
+                BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END
+            """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.create("kernel-a", "atomic-create")
+        self.assertEqual(self.store.history("fact"), [])
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DROP TRIGGER fail_create_receipt")
+
+        a = self.create("kernel-a", "atomic-create")
+        b = self.create("kernel-b", "atomic-create-b")
+        payload = self.merge_payload("atomic-merge", a, b)
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("""
+                CREATE TRIGGER fail_merge_receipt
+                BEFORE INSERT ON pke_operation_receipts
+                WHEN NEW.operation='merge_verified_candidates'
+                BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END
+            """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.facade.merge_verified_candidates(payload)
+        self.assertEqual(len(self.store.history("fact")), 2)
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DROP TRIGGER fail_merge_receipt")
+        self.assertEqual(self.facade.merge_verified_candidates(payload)["version"], 3)
 
     def test_new_operation_id_is_a_distinct_intent(self):
         a = self.create("kernel-a", "task-4:candidate-a")
