@@ -17,6 +17,7 @@ def verify(root: Path, manifest: Path = MANIFEST) -> tuple[int, list[str]]:
     root = root.resolve(strict=True)
     failures: list[str] = []
     checked = 0
+    seen: set[str] = set()
     for number, raw in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
         if not raw:
             continue
@@ -32,6 +33,10 @@ def verify(root: Path, manifest: Path = MANIFEST) -> tuple[int, list[str]]:
         if rel.is_absolute() or ".." in rel.parts:
             failures.append(f"line {number}: unsafe relative path")
             continue
+        if relative in seen:
+            failures.append(f"line {number}: duplicate path")
+            continue
+        seen.add(relative)
         target = root
         unsafe_parent = False
         for component in rel.parts[:-1]:
@@ -55,6 +60,8 @@ def verify(root: Path, manifest: Path = MANIFEST) -> tuple[int, list[str]]:
         checked += 1
         if actual != expected:
             failures.append(f"{relative}: SHA-256 mismatch")
+    if len(seen) != EXPECTED_FILES:
+        failures.append(f"manifest entries: expected {EXPECTED_FILES}, found {len(seen)}")
     if checked != EXPECTED_FILES:
         failures.append(f"manifest coverage: expected {EXPECTED_FILES}, checked {checked}")
     return checked, failures
