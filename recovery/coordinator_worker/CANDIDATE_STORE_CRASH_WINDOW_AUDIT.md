@@ -108,9 +108,9 @@ The create-operation hash includes all semantic fields and stable evidence claim
 Local validation against a clean archive extraction, with the overlay applied:
 
 ```
-51 passed in 26.07s
+52 focused tests passed across isolated groups (8 + 12 + 19 + 1 + 12); the three-UID runtime integration/retry test passed in 18.26s.
 ```
 
-The focused overlay tests additionally cover concurrent duplicate merge submissions, operation-ID payload collisions, fresh-signature retry, and receipt persistence after reopening the repository database. The three-UID runtime integration test retries the same merge operation under a new transport/task request and confirms the same version 3 is returned rather than creating version 4.
+The focused overlay tests additionally cover concurrent duplicate merge submissions, operation-ID payload collisions, fresh-signature retry, receipt persistence after reopening the repository database, and rollback of both candidate insert and merge insert when receipt insertion is fault-injected to fail. Receipt write connections explicitly set `PRAGMA synchronous=FULL`. The three-UID runtime integration test retries the same merge operation under a new transport/task request and confirms the same version 3 is returned rather than creating version 4.
 
-This is a locally validated additive overlay and patch, not yet a tracked executable copy of the complete archived runtime package. A regenerated combined patch was checked with `git apply --check` against a clean extraction of the exact archive, then applied and tested: 14 focused tests passed in 24.91s. The full 51-test targeted set also passed in 26.07s. These local results still require CI execution against the exact archived source and independent review before production use.
+This is a locally validated additive overlay and patch, not yet a tracked executable copy of the complete archived runtime package. A regenerated combined patch was checked with `git apply --check` against a clean extraction of the exact archive, then applied and tested: 14 focused tests passed in 24.91s. The 52 focused tests passed across separate invocations after the synchronous-FULL adjustment; the three-UID Data Service integration test passed independently. These local results still require CI execution against the exact archived source and independent review before production use.
