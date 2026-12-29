@@ -221,17 +221,25 @@ export async function verifyAudit(db: any, tenantId: number | null, from?: Date,
   const [predecessor] = await db.select().from(auditRecordsTable)
     .where(and(eq(auditRecordsTable.partitionKey, partitionFor(tenantId)), lt(auditRecordsTable.sequence, rows[0]!.sequence)))
     .orderBy(desc(auditRecordsTable.sequence)).limit(1);
+  // Time filters can select non-contiguous sequence numbers when occurredAt is
+  // backdated. Verify every intervening record so a valid range is not reported
+  // as corrupt merely because an out-of-range timestamp sits between two rows.
+  const verificationRows = await db.select().from(auditRecordsTable).where(and(
+    eq(auditRecordsTable.partitionKey, partitionFor(tenantId)),
+    gte(auditRecordsTable.sequence, rows[0]!.sequence),
+    lte(auditRecordsTable.sequence, rows[rows.length - 1]!.sequence),
+  )).orderBy(asc(auditRecordsTable.sequence));
   let previous = predecessor?.hash ?? "GENESIS";
   let expectedSequence = predecessor ? predecessor.sequence + 1 : 1;
-  for (const row of rows) {
+  for (const row of verificationRows) {
     const expected = auditHash({ ...row, occurredAt: row.occurredAt.toISOString() });
     if (row.sequence !== expectedSequence || row.prevHash !== previous || row.hash !== expected) {
-      return { valid: false, checked: rows.length, firstBrokenSequence: row.sequence, errorCode: row.sequence !== expectedSequence ? "SEQUENCE_GAP" : row.prevHash !== previous ? "PREDECESSOR_MISMATCH" : "HASH_MISMATCH" };
+      return { valid: false, checked: verificationRows.length, firstBrokenSequence: row.sequence, errorCode: row.sequence !== expectedSequence ? "SEQUENCE_GAP" : row.prevHash !== previous ? "PREDECESSOR_MISMATCH" : "HASH_MISMATCH" };
     }
     previous = row.hash; expectedSequence += 1;
   }
-  if (completeChain && (!head || head.sequence !== rows[rows.length - 1]!.sequence || head.currentHash !== previous)) {
-    return { valid: false, checked: rows.length, firstBrokenSequence: rows[rows.length - 1]!.sequence, errorCode: "HEAD_MISMATCH" };
+  if (completeChain && (!head || head.sequence !== verificationRows[verificationRows.length - 1]!.sequence || head.currentHash !== previous)) {
+    return { valid: false, checked: verificationRows.length, firstBrokenSequence: verificationRows[verificationRows.length - 1]!.sequence, errorCode: "HEAD_MISMATCH" };
   }
-  return { valid: true, checked: rows.length, firstBrokenSequence: null, errorCode: null };
+  return { valid: true, checked: verificationRows.length, firstBrokenSequence: null, errorCode: null };
 }
