@@ -23,22 +23,29 @@ class CoordinatorSocketServer:
     def bind(self):
         self.path.parent.mkdir(parents=True,exist_ok=True)
         if self.path.exists() or self.path.is_symlink():
-            if not self.path.is_socket(): raise RuntimeError("refuse non-socket path")
+            st=self.path.lstat()
+            if not stat.S_ISSOCK(st.st_mode):
+                raise RuntimeError("refuse non-socket path")
+            if st.st_uid!=os.geteuid():
+                raise RuntimeError("stale socket not owned by service UID")
             probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
             try:
-                probe.settimeout(.2); probe.connect(str(self.path))
+                probe.settimeout(.2)
+                probe.connect(str(self.path))
                 raise RuntimeError("socket already active")
             except OSError as exc:
                 if exc.errno not in (errno.ECONNREFUSED, errno.ENOENT):
                     raise RuntimeError("cannot establish whether existing socket is stale") from exc
-                st=self.path.lstat()
-                if not stat.S_ISSOCK(st.st_mode) or st.st_uid!=os.geteuid():
-                    raise RuntimeError("stale socket is not an owned socket")
-                current=self.path.lstat()
-                if (current.st_dev,current.st_ino)!=(st.st_dev,st.st_ino):
-                    raise RuntimeError("socket path changed during stale-socket check")
-                self.path.unlink()
-            finally: probe.close()
+                try:
+                    current=self.path.lstat()
+                except FileNotFoundError:
+                    current=None
+                if current is not None:
+                    if (current.st_dev,current.st_ino)!=(st.st_dev,st.st_ino):
+                        raise RuntimeError("socket path changed during stale-socket check")
+                    self.path.unlink()
+            finally:
+                probe.close()
         s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         old_umask=os.umask((~self.mode)&0o777)
         try:
