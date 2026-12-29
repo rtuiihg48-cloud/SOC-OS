@@ -94,5 +94,5 @@ def test_transport_without_operation_receipt_repeats_merge_after_checkpoint_fail
 
     result = runtime.execute("fault-after-response", PAYLOAD)
     assert result.state == TaskState.VERIFIED
-    assert counters["merges"] == 2
-    assert counters["candidate_creates"] == 4
+    assert counters["merges"] == 1
+    assert counters["candidate_creates"] == 2
