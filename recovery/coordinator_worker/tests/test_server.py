@@ -17,3 +17,41 @@ def test_socket_submit_status(tmp_path):
         assert call({"action":"submit","task_id":"s1","payload":{"x":1}})["created"]
         assert call({"action":"status","task_id":"s1"})["task"]["state"]=="RECEIVED"
     finally: s.close(); t.join(1)
+
+
+@pytest.mark.skipif(not hasattr(socket,"SO_PEERCRED"),reason="Linux only")
+def test_submit_callback_is_invoked_after_durable_journal_insert(tmp_path):
+    if os.geteuid()!=0: pytest.skip("root required for socket ownership test")
+    path=tmp_path/"coordinator.sock"; journal=TaskJournal(tmp_path/"db.sqlite")
+    scheduled=[]
+    server=CoordinatorSocketServer(path,journal,{os.getuid()},{os.getuid()},os.getgid(),
+                                   on_submit=lambda task_id,payload: scheduled.append((task_id,payload)) or True)
+    server.bind()
+    try:
+        assert (path.stat().st_mode & 0o777) == 0o660
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+            client.connect(str(path))
+            client.sendall(json.dumps({"action":"submit","task_id":"scheduled-1","payload":{"x":2}}).encode()+b"\\n")
+            response=json.loads(client.makefile("rb").readline())
+        assert response["ok"] is True and response["scheduled"] is True
+        assert scheduled == [("scheduled-1",{"x":2})]
+        assert journal.get("scheduled-1") is not None
+    finally:
+        server.close()
+
+
+@pytest.mark.skipif(not hasattr(socket,"SO_PEERCRED"),reason="Linux only")
+def test_close_does_not_unlink_replacement_socket_inode(tmp_path):
+    if os.geteuid()!=0: pytest.skip("root required for socket ownership test")
+    path=tmp_path/"coordinator.sock"; journal=TaskJournal(tmp_path/"db.sqlite")
+    server=CoordinatorSocketServer(path,journal,{os.getuid()},{os.getuid()},os.getgid())
+    server.bind()
+    path.unlink()
+    replacement=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+    replacement.bind(str(path))
+    try:
+        server.close()
+        assert path.exists() and path.is_socket()
+    finally:
+        replacement.close()
+        if path.exists(): path.unlink()
