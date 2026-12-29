@@ -243,6 +243,7 @@ class PKEIdempotentRepositoryFacade:
         request_hash = _request_hash(semantic_request)
 
         with closing(self._store._connect()) as db:
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             cached = self._lookup_receipt(
                 db, operation_id, "merge_verified_candidates", request_hash
