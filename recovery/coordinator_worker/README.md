@@ -4,7 +4,7 @@ Adds a durable task-ingress boundary without modifying STEP7 or existing recover
 
 ## Implemented in this branch
 
-- SQLite WAL/FULL task journal, immutable payload hash, idempotent task IDs, optimistic state-version checks and append-only event audit.
+- SQLite WAL/FULL task journal, immutable payload hash, idempotent task IDs, optimistic state-version checks and append-only event audit. An additive per-operation ledger now records each external operation's request hash, PENDING/COMPLETED state and exact response before the workflow advances.
 - Explicit lifecycle transitions, nonterminal recovery enumeration and bounded Linux Unix-socket ingress authenticated with `SO_PEERCRED`.
 - `PKECoordinatorRuntime`: orchestration adapter for the existing PKE worker and Data Service client APIs. It sequences dual candidate submission, verified merge, merged-candidate readback, dual graph attestations, same-subject verification and saga publication.
 - Adapter tests with injected transports, including a fail-closed test for mismatched graph attestation subjects.
@@ -32,7 +32,7 @@ The real archived Candidate Store / Data Service crash-window reproduction is do
 Deterministic defect reproductions for lost merge responses and post-response Coordinator interruption are documented in [CRASH_RECOVERY_REPRODUCTION.md](CRASH_RECOVERY_REPRODUCTION.md) and implemented in `tests/test_crash_recovery_gaps.py`. These tests intentionally assert duplicate side effects to expose the current unsafe replay behavior; they are not a passing safety guarantee.
 
 
-An additive implementation of atomic Candidate Store receipts is now prepared in [runtime_overlay](runtime_overlay/README.md). It writes the receipt and immutable candidate version in one SQLite `BEGIN IMMEDIATE` transaction, uses stable operation IDs for worker candidate creation and Coordinator merge, and uses fresh transport request IDs for retry. The wiring is maintained as a separately applicable patch because the archived runtime source has not yet been imported into this repository. The overlay has passed 50 targeted local tests against a patched archive extraction; these are not yet a CI result for the tracked overlay and do not establish target-host readiness. The original design and full fault-injection matrix remain in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md).
+The Coordinator now checkpoints external operation intent and exact results in its own `task_operations` journal table, so a retry reuses completed candidate, merge, readback, attestation and publication results rather than re-dispatching them blindly. An additive implementation of atomic Candidate Store receipts is now prepared in [runtime_overlay](runtime_overlay/README.md). It writes the receipt and immutable candidate version in one SQLite `BEGIN IMMEDIATE` transaction, uses stable operation IDs for worker candidate creation and Coordinator merge, and uses fresh transport request IDs for retry. The wiring is maintained as a separately applicable patch because the archived runtime source has not yet been imported into this repository. The overlay has passed 50 targeted local tests against a patched archive extraction; these are not yet a CI result for the tracked overlay and do not establish target-host readiness. The original design and full fault-injection matrix remain in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md).
 
 ## Host and deployment boundary
 
