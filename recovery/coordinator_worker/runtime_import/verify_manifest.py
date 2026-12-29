@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import stat
 import sys
 from pathlib import Path
 
 
 MANIFEST = Path(__file__).with_name("PKE_RUNTIME_SHA256SUMS.txt")
+EXPECTED_FILES = 72
 
 
 def verify(root: Path, manifest: Path = MANIFEST) -> tuple[int, list[str]]:
@@ -30,10 +32,21 @@ def verify(root: Path, manifest: Path = MANIFEST) -> tuple[int, list[str]]:
         if rel.is_absolute() or ".." in rel.parts:
             failures.append(f"line {number}: unsafe relative path")
             continue
-        target = root / rel
+        target = root
+        unsafe_parent = False
+        for component in rel.parts[:-1]:
+            target = target / component
+            if target.is_symlink():
+                unsafe_parent = True
+                break
+        target = target / rel.name
         try:
-            if target.is_symlink() or not target.is_file():
+            if unsafe_parent or target.is_symlink() or not stat.S_ISREG(target.lstat().st_mode):
                 failures.append(f"{relative}: missing, non-regular, or symlinked")
+                continue
+            resolved = target.resolve(strict=True)
+            if root not in resolved.parents:
+                failures.append(f"{relative}: path escapes extracted root")
                 continue
             actual = hashlib.sha256(target.read_bytes()).hexdigest()
         except OSError as exc:
@@ -42,6 +55,8 @@ def verify(root: Path, manifest: Path = MANIFEST) -> tuple[int, list[str]]:
         checked += 1
         if actual != expected:
             failures.append(f"{relative}: SHA-256 mismatch")
+    if checked != EXPECTED_FILES:
+        failures.append(f"manifest coverage: expected {EXPECTED_FILES}, checked {checked}")
     return checked, failures
 
 
