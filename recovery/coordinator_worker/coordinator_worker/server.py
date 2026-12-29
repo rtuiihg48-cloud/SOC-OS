@@ -7,11 +7,15 @@ MAX_REQUEST=65536
 class CoordinatorSocketServer:
     """Local JSONL IPC authenticated with Linux SO_PEERCRED."""
     def __init__(self,path,journal:TaskJournal,submit_uids:set[int],read_uids:set[int],socket_gid:int,mode=0o660,on_submit=None):
-        if isinstance(socket_gid,bool) or not isinstance(socket_gid,int) or socket_gid<0:
-            raise ValueError("socket_gid must be a non-negative integer")
+        if isinstance(socket_gid,bool) or not isinstance(socket_gid,int) or not 0<=socket_gid<=0x7fffffff:
+            raise ValueError("socket_gid must be a valid non-negative Linux GID")
         if isinstance(mode,bool) or not isinstance(mode,int) or mode<0 or mode>0o777 or mode&0o007:
             raise ValueError("socket mode must not grant world permissions")
-        self.path=Path(path); self.journal=journal; self.submit_uids=set(submit_uids); self.read_uids=set(read_uids)
+        submit=set(submit_uids); readers=set(read_uids)
+        for label, values in (("submit_uids",submit),("read_uids",readers)):
+            if not values or any(isinstance(uid,bool) or not isinstance(uid,int) or not 0<=uid<=0x7fffffff for uid in values):
+                raise ValueError(f"{label} must contain valid non-negative Linux UIDs")
+        self.path=Path(path); self.journal=journal; self.submit_uids=submit; self.read_uids=readers
         self.socket_gid=socket_gid; self.mode=mode; self.on_submit=on_submit
         self.sock=None; self.stop_event=threading.Event(); self._socket_identity=None
         self._slots=threading.BoundedSemaphore(32); self._threads=set(); self._threads_lock=threading.Lock()
