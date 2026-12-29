@@ -34,6 +34,9 @@ jobs:
     env:
       DATABASE_URL: postgresql://soc:soc_test_password@localhost:5432/soc_test
       NODE_ENV: test
+      # Audio-format tests import the OpenAI client but do not make network calls.
+      AI_INTEGRATIONS_OPENAI_BASE_URL: https://api.openai.com/v1
+      AI_INTEGRATIONS_OPENAI_API_KEY: ci-placeholder-not-a-real-key
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
