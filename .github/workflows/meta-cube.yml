@@ -1,0 +1,55 @@
+name: META-CUBE service tests
+
+on:
+  push:
+    branches:
+      - "codex/**"
+  pull_request:
+    paths:
+      - "services/meta-cube/**"
+      - ".github/workflows/meta-cube.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: meta_cube
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d meta_cube"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/meta_cube
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install service test dependencies
+        run: python -m pip install fastapi httpx pydantic pytest pytest-asyncio "psycopg[binary]" psycopg-pool redis
+      - name: Apply authoritative schema
+        working-directory: services/meta-cube
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import psycopg
+          for name in ("001_meta_cube_authoritative.sql", "002_meta_cube_execution_listing.sql"):
+              sql = (Path("migrations") / name).read_text(encoding="utf-8")
+              with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+                  conn.execute(sql, prepare=False)
+          PY
+      - name: Compile
+        working-directory: services/meta-cube
+        run: python -m compileall -q meta_cube tests
+      - name: Test
+        working-directory: services/meta-cube
+        run: python -W error::ResourceWarning -m pytest -q

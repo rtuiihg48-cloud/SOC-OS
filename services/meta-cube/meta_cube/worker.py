@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import suppress
+from uuid import uuid4
 
 from .engine import ExecutionEngine
 from .models import ExecutionStatus
@@ -15,8 +17,9 @@ class ExecutionWorker:
     stream = "meta-cube:events"
     group = "meta-cube-workers"
 
-    def __init__(self, engine: ExecutionEngine, redis: RedisStreamAdapter, consumer: str = "local-worker") -> None:
-        self.engine, self.redis, self.consumer = engine, redis, consumer
+    def __init__(self, engine: ExecutionEngine, redis: RedisStreamAdapter, consumer: str | None = None) -> None:
+        self.engine, self.redis = engine, redis
+        self.consumer = consumer or f"worker-{os.getpid()}-{uuid4().hex[:12]}"
         self.queue: asyncio.Queue[str | None] = asyncio.Queue()
         self.task: asyncio.Task[None] | None = None
         self.local_task: asyncio.Task[None] | None = None
@@ -38,8 +41,6 @@ class ExecutionWorker:
         if self.redis.available or getattr(self.redis, "configured", False):
             try:
                 await self.redis.ensure_group(self.stream, self.group)
-                await self._resume_persisted(redis_enqueue=True)
-                await self.reclaim()
             except Exception:
                 # The loop owns recovery; startup must not make durable local
                 # records unavailable just because Redis has a transient outage.
@@ -102,16 +103,20 @@ class ExecutionWorker:
 
     async def _redis_loop(self) -> None:
         delay = 0.05
+        reconcile_required = True
         while self.running:
             try:
                 if not self.redis.available:
                     connected = await self.redis.connect()
                     if not connected:
                         raise RuntimeError("Redis reconnect failed")
+                    reconcile_required = True
                 await self.redis.ensure_group(self.stream, self.group)
-                # This is a durable outbox scan. Repeated XADDs are safe:
-                # execution_id is the idempotency key at the worker boundary.
-                await self._resume_persisted(redis_enqueue=True)
+                # Reconcile the durable outbox once per successful connection.
+                if reconcile_required:
+                    await self._resume_persisted(redis_enqueue=True)
+                    await self.reclaim()
+                    reconcile_required = False
                 messages = await self.redis.read_group(
                     self.stream, self.group, self.consumer, count=10, block_ms=250
                 )
@@ -131,6 +136,7 @@ class ExecutionWorker:
             except Exception:
                 # Read, claim, and publish failures all keep state in FileStore.
                 # Retry transport with a bounded reconnect backoff.
+                reconcile_required = True
                 self.transport_degraded = True
                 self.busy = False
                 try:
@@ -143,7 +149,7 @@ class ExecutionWorker:
     async def reclaim(self) -> None:
         if not self.redis.available:
             return
-        claimed = await self.redis.autoclaim(self.stream, self.group, self.consumer, min_idle_ms=1)
+        claimed = await self.redis.autoclaim(self.stream, self.group, self.consumer, min_idle_ms=30_000)
         # redis-py returns (next_start, entries, deleted) for XAUTOCLAIM;
         # fallback returns entries. Process then acknowledge only after persistence.
         entries = claimed[1] if isinstance(claimed, (tuple, list)) and claimed and isinstance(claimed[0], str) else claimed
@@ -157,7 +163,8 @@ class ExecutionWorker:
     async def _process(self, execution_id: str) -> None:
         self.busy = True
         try:
-            self.engine.execute(execution_id)
+            record = self.engine.get(execution_id)
+            self.engine.execute(execution_id, recovered=record is not None and record.status == ExecutionStatus.RECOVERED)
         finally:
             self.busy = False
 
