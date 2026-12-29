@@ -6,19 +6,22 @@ Adds a durable task-ingress boundary without modifying STEP7 or existing recover
 
 - SQLite WAL task journal with `synchronous=FULL` set on every opened connection, immutable payload hash, idempotent task IDs, optimistic state-version checks and append-only event audit. An additive per-operation ledger now records each external operation's request hash, PENDING/COMPLETED state and exact response before the workflow advances.
 - Explicit lifecycle transitions, nonterminal recovery enumeration and bounded Linux Unix-socket ingress authenticated with `SO_PEERCRED`.
+- `CoordinatorExecutionService`: bounded background execution queue, duplicate in-flight coalescing and startup requeue of all nonterminal tasks from the durable journal.
+- IPC submit requests now schedule the workflow after the task is committed to the journal; the service entrypoint constructs the runtime adapter and connects the Coordinator ingress to Kernel A/B and Data Service socket clients.
+- Coordinator ingress socket permissions are applied before it becomes externally visible; shutdown unlinks only the exact socket inode created by that service instance.
 - `PKECoordinatorRuntime`: orchestration adapter for the existing PKE worker and Data Service client APIs. It sequences dual candidate submission, verified merge, merged-candidate readback, dual graph attestations, same-subject verification and saga publication.
 - Adapter tests with injected transports, including a fail-closed test for mismatched graph attestation subjects.
 - Dedicated systemd unit template. Its environment file and identity allowlists are intentionally host-provisioned.
 
 Lifecycle: RECEIVED → VALIDATED → QUEUED → DISPATCHED → EXECUTING → EVIDENCE_PENDING → MERGING → PUBLISHING → VERIFIED. Rejected, failed, cancelled and recovery-required states are explicit.
 
-## Blocking integration issue — worker IPC
+## Blocking integration issue — worker IPC and runtime import
 
-The orchestration adapter is implemented, but it cannot yet be deployed against the archived runtime: current Kernel Worker sockets are mode `0600`, accept only their own effective UID, and live below `0700` kernel-specific runtime directories. The Coordinator has a distinct UID. The adapter therefore has no authorized path to dispatch work to Kernel A/B.
+The Coordinator entrypoint now runs the orchestration adapter and recovers nonterminal tasks at startup. However, it cannot yet be deployed against the archived runtime: current Kernel Worker sockets are mode `0600`, accept only their own effective UID, and live below `0700` kernel-specific runtime directories. The Coordinator has a distinct UID. The exact-UID bridge exists only as a reviewed patch artifact and has not yet been applied to the archived runtime source or exercised by tracked CI.
 
 See [INTEGRATION_GAP_AUDIT.md](INTEGRATION_GAP_AUDIT.md) for the source-backed finding and the required narrow DAC + `SO_PEERCRED` bridge. Do not weaken the peer-UID check or make worker sockets world-accessible. The bridge must allow exactly the Coordinator UID and the local worker UID, while denying the peer kernel, Data Service and unrelated UIDs.
 
-The exact `PKE_WORKING_RUNTIME_INTEGRATION_2026-12-29.zip` was located in the user's Library and its ZIP CRC was validated. Its targeted Coordinator / Saga / Data Service / real-integration suite passed 32 tests in the isolated review environment. However, that source package has not yet been staged into this GitHub branch, and the new adapter's default imports require it at the reviewed application path.
+The exact `PKE_WORKING_RUNTIME_INTEGRATION_2026-12-29.zip` was re-materialized and re-verified in the current working session: SHA-256 `d7b68236e5733036c8de8069eb07900c0d05228194da15855b4ddd8f9b0ca9d0`, 170,462 bytes, ZIP CRC PASS. The embedded STEP7 archive hash remains `20b5926144a8fb24bac363a9cfb3643ae990ac680cac7f093d11baebb2e6af42` and matches its adjacent manifest. The runtime source has still not been staged into this GitHub branch.
 
 ## Functional boundary
 
@@ -32,13 +35,16 @@ The real archived Candidate Store / Data Service crash-window reproduction is do
 Deterministic defect reproductions for lost merge responses and post-response Coordinator interruption are documented in [CRASH_RECOVERY_REPRODUCTION.md](CRASH_RECOVERY_REPRODUCTION.md) and implemented in `tests/test_crash_recovery_gaps.py`. These tests intentionally assert duplicate side effects to expose the current unsafe replay behavior; they are not a passing safety guarantee.
 
 
-The Coordinator now checkpoints external operation intent and exact results in its own `task_operations` journal table, so a retry reuses completed candidate, merge, readback, attestation and publication results rather than re-dispatching them blindly. An additive implementation of atomic Candidate Store receipts is now prepared in [runtime_overlay](runtime_overlay/README.md). It writes the receipt and immutable candidate version in one SQLite `BEGIN IMMEDIATE` transaction, uses stable operation IDs for worker candidate creation and Coordinator merge, and uses fresh transport request IDs for retry. The wiring is maintained as a separately applicable patch because the archived runtime source has not yet been imported into this repository. The overlay has passed 50 targeted local tests against a patched archive extraction; these are not yet a CI result for the tracked overlay and do not establish target-host readiness. The original design and full fault-injection matrix remain in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md).
+The Coordinator now checkpoints external operation intent and exact results in its own `task_operations` journal table, so a retry reuses completed candidate, merge, readback, attestation and publication results rather than re-dispatching them blindly. An additive implementation of atomic Candidate Store receipts is now prepared in [runtime_overlay](runtime_overlay/README.md). It writes the receipt and immutable candidate version in one SQLite `BEGIN IMMEDIATE` transaction, uses stable operation IDs for worker candidate creation and Coordinator merge, and uses fresh transport request IDs for retry. The wiring is maintained as a separately applicable patch because the archived runtime source has not yet been imported into this repository. The overlay has passed 54 focused local tests against a patched archive extraction; these are not yet a CI result for the tracked overlay and do not establish target-host readiness. The original design and full fault-injection matrix remain in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md).
 
 ## Host and deployment boundary
 
 The systemd template is not a deployment approval. `/etc/pke/coordinator.env`, UID/GID values, package/virtualenv paths, socket ACLs, filesystem semantics and MAC policy must be validated on the actual Linux host. No target-host identity, service, file or permission has been changed. No service has been installed, enabled or started.
 
-## Local validation
+## Current CI and local validation
+
+GitHub Actions run #157 passed for the previous Coordinator scaffold revision (60 recovered HYDRA/PKE tests; 10 Coordinator Worker tests passed, 1 skipped). The execution queue, startup recovery and ingress callback were added after that run and require a fresh CI run before they can be treated as verified.
+
 
 Run from repository root:
 ```bash
