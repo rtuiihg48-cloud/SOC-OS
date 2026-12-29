@@ -7,6 +7,8 @@ Type=simple
 User=pke-coordinator
 Group=pke-coordinator
 SupplementaryGroups=pke-ipc
+WorkingDirectory=/opt/meta-cube/app
+Environment=PYTHONPATH=/opt/meta-cube/app/recovery/coordinator_worker
 EnvironmentFile=/etc/pke/coordinator.env
 ExecStart=/usr/bin/python3 -m coordinator_worker --socket /run/pke-coordinator/coordinator.sock --journal /var/lib/pke-coordinator/tasks.sqlite3 --socket-gid ${PKE_SOCKET_GID} --submit-uids ${PKE_SUBMIT_UIDS} --read-uids ${PKE_READ_UIDS}
 Restart=on-failure
@@ -28,7 +30,7 @@ RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
 StateDirectory=pke-coordinator
 StateDirectoryMode=0700
-RuntimeDirectory=pke-coordinator
+RuntimeDirectory=pke-coordinator:pke-ipc
 RuntimeDirectoryMode=0750
 ReadWritePaths=/var/lib/pke-coordinator /run/pke-coordinator
 
