@@ -21,6 +21,18 @@ describe("security control plane", () => {
       expect(authorize(principal, "tenants:provision", { type: "route", id: "/tenants" }, null).allowed).toBe(false);
     }
   });
+  it("denies global provisioning even when a scoped service credential lists the capability", () => {
+    const scopedService: Principal = {
+      ...admin,
+      principalId: "service:test",
+      principalType: "SERVICE",
+      authMethod: "SCOPED_CREDENTIAL",
+      capabilities: ["tenants:provision"],
+    };
+    const decision = authorize(scopedService, "tenants:provision", { type: "route", id: "/tenants" }, null);
+    expect(decision.allowed).toBe(false);
+    expect(decision.reasonCode).toBe("GLOBAL_ADMIN_NOT_CONFIGURED");
+  });
   it("keeps analyst privileges read-oriented and denies privileged operations", () => {
     const analyst: Principal = {
       ...admin,
