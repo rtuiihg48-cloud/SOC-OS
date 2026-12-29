@@ -64,7 +64,7 @@ def test_transport_without_dedup_repeats_committed_side_effect(tmp_path):
     result = runtime.execute("fault-merge-response", PAYLOAD)
     assert result.state == TaskState.VERIFIED
     # Injected transport deliberately has no Data Service request journal; this is not the real same-ID retry path.
-    assert counters["merges"] == 1
+    assert counters["merges"] == 2
     assert counters["candidate_creates"] == 2
 
 
