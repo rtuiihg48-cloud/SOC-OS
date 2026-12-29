@@ -37,8 +37,10 @@ class CoordinatorExecutionService:
             except Exception:
                 self._inflight.discard(task_id)
                 raise
-            future.add_done_callback(lambda completed, key=task_id: self._finished(key, completed))
-            return True
+        # Register outside the lock: an already-completed Future invokes its
+        # callback synchronously from add_done_callback().
+        future.add_done_callback(lambda completed, key=task_id: self._finished(key, completed))
+        return True
 
     def _finished(self, task_id: str, future: Future) -> None:
         # runtime.execute records RECOVERY_REQUIRED before propagating a failure.
