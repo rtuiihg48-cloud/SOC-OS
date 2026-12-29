@@ -15,6 +15,10 @@ Adds a durable task-ingress boundary without modifying STEP7 or existing recover
 
 Lifecycle: RECEIVED → VALIDATED → QUEUED → DISPATCHED → EXECUTING → EVIDENCE_PENDING → MERGING → PUBLISHING → VERIFIED. Rejected, failed, cancelled and recovery-required states are explicit.
 
+## Archived runtime provenance
+
+The source ZIP has been re-verified and its 72 extracted regular files now have a per-file SHA-256 manifest in [`runtime_import/`](runtime_import/ARCHIVE_IMPORT_MANIFEST.md). The embedded STEP7 archive hash matches its manifest. This is a provenance catalog only: the runtime source itself is not yet staged as executable files in this branch.
+
 ## Blocking integration issue — worker IPC and runtime import
 
 The Coordinator entrypoint now runs the orchestration adapter and recovers nonterminal tasks at startup. However, it cannot yet be deployed against the archived runtime: current Kernel Worker sockets are mode `0600`, accept only their own effective UID, and live below `0700` kernel-specific runtime directories. The Coordinator has a distinct UID. The exact-UID bridge exists only as a reviewed patch artifact and has not yet been applied to the archived runtime source or exercised by tracked CI.
