@@ -32,7 +32,7 @@ The real archived Candidate Store / Data Service crash-window reproduction is do
 Deterministic defect reproductions for lost merge responses and post-response Coordinator interruption are documented in [CRASH_RECOVERY_REPRODUCTION.md](CRASH_RECOVERY_REPRODUCTION.md) and implemented in `tests/test_crash_recovery_gaps.py`. These tests intentionally assert duplicate side effects to expose the current unsafe replay behavior; they are not a passing safety guarantee.
 
 
-The candidate create/merge operations still lack atomic operation receipts. The additive design proposal in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md) defines same-database receipts, deterministic operation IDs, recovery rules and an eight-point fault-injection matrix. This is a design document, not an implementation or passing test result.
+An additive implementation of atomic Candidate Store receipts is now prepared in [runtime_overlay](runtime_overlay/README.md). It writes the receipt and immutable candidate version in one SQLite `BEGIN IMMEDIATE` transaction, uses stable operation IDs for worker candidate creation and Coordinator merge, and uses fresh transport request IDs for retry. The wiring is maintained as a separately applicable patch because the archived runtime source has not yet been imported into this repository. The overlay has passed 50 targeted local tests against a patched archive extraction; these are not yet a CI result for the tracked overlay and do not establish target-host readiness. The original design and full fault-injection matrix remain in [CROSS_DATABASE_IDEMPOTENCY_DESIGN.md](CROSS_DATABASE_IDEMPOTENCY_DESIGN.md).
 
 ## Host and deployment boundary
 
