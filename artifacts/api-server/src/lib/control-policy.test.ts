@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessAuditReadiness, auditHash, canonicalAuditPayload, sanitizeMetadata } from "./audit";
 import { authorize, capabilitiesForRoles, type Principal } from "./control-policy";
+import { singleTenantScope } from "../middlewares/principal";
 
 const admin: Principal = { principalId: "1", principalType: "USER", tenantIds: [7], roles: ["SOC_ADMIN"], capabilities: capabilitiesForRoles(["SOC_ADMIN"]), authMethod: "CLERK", credentialVersion: 1, correlationId: "test" };
 const record = { partitionKey: "tenant:7", sequence: 1, tenantId: 7, occurredAt: "2026-08-30T00:00:00.000Z", principalId: "1", principalType: "USER", action: "events:ingest", targetType: "event", targetId: "1", decision: "COMMITTED", reasonCode: "OK", correlationId: "test", metadata: {}, prevHash: "GENESIS" };
@@ -8,6 +9,15 @@ describe("security control plane", () => {
   it("keeps authorization typed and tenant scoped", () => {
     expect(authorize(admin, "events:ingest", { type: "event", id: "1" }, 7).allowed).toBe(true);
     expect(authorize(admin, "events:ingest", { type: "event", id: "1" }, 8).reasonCode).toBe("TENANT_SCOPE_MISMATCH");
+  });
+  it("resolves a tenant scope only for exactly one membership", () => {
+    const request = (tenantIds: number[]) => ({
+      principal: { ...admin, tenantIds },
+    }) as import("express").Request;
+    expect(singleTenantScope(request([7]))).toBe(7);
+    expect(singleTenantScope(request([]))).toBeNull();
+    expect(singleTenantScope(request([7, 8]))).toBeNull();
+    expect(singleTenantScope({} as import("express").Request)).toBeNull();
   });
   it("creates deterministic canonical evidence and redacts secrets", () => {
     expect(canonicalAuditPayload(record)).toBe(canonicalAuditPayload({ ...record }));
