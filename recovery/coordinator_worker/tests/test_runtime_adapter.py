@@ -13,7 +13,7 @@ def test_full_runtime_orchestration_and_idempotent_replay(tmp_path):
         if task["operation"]=="create_candidate":
             kernel="kernel-a" if sock=="/run/a.sock" else "kernel-b"
             return {"candidate":{"artifact_id":"fact-1","version":1 if kernel=="kernel-a" else 2,"kernel_id":kernel}}
-        return {"evidence":{"evidence_id":"e-"+sock,"issuer":"kernel-a" if sock=="/run/a.sock" else "kernel-b"},"subject_hash":"a"*64}
+        return {"evidence":{"evidence_id":task["evidence_ids"]["kernel-a" if sock.endswith("a.sock") else "kernel-b"],"issuer":"kernel-a" if sock=="/run/a.sock" else "kernel-b"},"subject_hash":"a"*64}
     def data(sock,op,payload,rid):
         calls.append((sock,op,rid,payload))
         if op=="merge_verified_candidates": return {"artifact_id":"fact-1","version":3}
