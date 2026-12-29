@@ -12,7 +12,8 @@ export type Principal = { principalId: string; principalType: PrincipalType; ten
 export type PolicyDecision = { allowed: boolean; decisionId: string; subject: Pick<Principal, "principalId" | "principalType">; tenantId: number | null; action: Capability; target: { type: string; id: string }; reasonCode: string; expiresAt: string | null; requiredApproval: boolean };
 
 const ROLE_CAPABILITIES: Record<string, Capability[]> = {
-  SOC_ADMIN: [...CAPABILITIES],
+  // Tenant administrators never inherit platform-wide provisioning authority.
+  SOC_ADMIN: CAPABILITIES.filter((capability) => capability !== "tenants:provision"),
   // Analysts can inspect and triage evidence, but cannot execute recovery,
   // operate the DLQ/quarantine, mutate global threat data, or change policies.
   ANALYST: ["events:read", "events:status:update", "traffic:read", "agent:observe", "execution:read", "quarantine:read", "self_healing:preview", "audit:read", "audit:verify", "rules:read", "tenants:read", "dashboard:read", "virus:read", "voice:use", "node-exchange:read", "node-exchange:verify"],
