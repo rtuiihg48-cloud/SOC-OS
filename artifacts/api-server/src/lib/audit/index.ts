@@ -209,11 +209,14 @@ export async function assertAuditReadiness(pool: { query: (query: string) => Pro
 }
 export async function verifyAudit(db: any, tenantId: number | null, from?: Date, to?: Date) {
   const partitionKey = partitionFor(tenantId);
-  const predicates = [eq(auditRecordsTable.partitionKey, partitionFor(tenantId))];
-  if (from) predicates.push(gte(auditRecordsTable.occurredAt, from)); if (to) predicates.push(lte(auditRecordsTable.occurredAt, to));
-  const rows = await db.select().from(auditRecordsTable).where(and(...predicates)).orderBy(asc(auditRecordsTable.sequence));
   const completeChain = !from && !to;
+  // Read the chain head first and cap the record scan to that committed version.
+  // This avoids false HEAD_MISMATCH results if an append commits mid-verification.
   const [head] = await db.select().from(auditChainHeadsTable).where(eq(auditChainHeadsTable.partitionKey, partitionKey)).limit(1);
+  const predicates = [eq(auditRecordsTable.partitionKey, partitionKey)];
+  if (from) predicates.push(gte(auditRecordsTable.occurredAt, from)); if (to) predicates.push(lte(auditRecordsTable.occurredAt, to));
+  if (head) predicates.push(lte(auditRecordsTable.sequence, head.sequence));
+  const rows = await db.select().from(auditRecordsTable).where(and(...predicates)).orderBy(asc(auditRecordsTable.sequence));
   if (rows.length === 0) {
     const valid = !completeChain || (!head || (head.sequence === 0 && head.currentHash === "GENESIS"));
     return { valid, checked: 0, firstBrokenSequence: null, errorCode: valid ? null : "HEAD_MISMATCH" };
