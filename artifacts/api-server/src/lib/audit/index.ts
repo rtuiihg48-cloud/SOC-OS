@@ -111,6 +111,9 @@ export type AuditReadinessRow = {
   can_select_audit_chain_heads: boolean;
   can_insert_audit_chain_heads: boolean;
   can_update_audit_chain_heads: boolean;
+  can_delete_audit_chain_heads: boolean;
+  can_truncate_audit_chain_heads: boolean;
+  can_trigger_audit_chain_heads: boolean;
   can_use_audit_records_sequence: boolean;
   can_select_audit_records_sequence: boolean;
   can_update_audit_records: boolean;
