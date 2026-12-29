@@ -26,7 +26,9 @@ router.get("/tenants", requireCapability("tenants:read", singleTenantScope), asy
   res.json(withCounts);
 });
 
-router.post("/tenants", requireCapability("tenants:write", singleTenantScope), async (req, res) => {
+// Tenant creation is platform-wide: require an explicitly provisioned global capability.
+// No Clerk tenant role receives tenants:provision by default.
+router.post("/tenants", requireCapability("tenants:provision", () => null), async (req, res) => {
   const { name, plan } = req.body as { name?: string; plan?: string };
   if (!name?.trim()) {
     res.status(400).json({ error: "name is required" });
