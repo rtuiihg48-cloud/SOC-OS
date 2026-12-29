@@ -129,6 +129,20 @@ class IdempotentRepositoryTests(unittest.TestCase):
         self.assertEqual({item["version"] for item in results}, {3})
         self.assertEqual(len(self.store.history("fact")), 3)
 
+    def test_merge_receipt_survives_repository_reopen(self):
+        a = self.create("kernel-a", "task-reopen:candidate-a")
+        b = self.create("kernel-b", "task-reopen:candidate-b")
+        payload = self.merge_payload("task-reopen:merge", a, b)
+        first = self.facade.merge_verified_candidates(payload)
+        reopened_store = PersistentKnowledgeEvolution(
+            Path(self.tmp.name) / "candidates.sqlite"
+        )
+        reopened = PKEIdempotentRepositoryFacade(
+            reopened_store, EvidenceVerifier(self.keys, max_age_s=3600)
+        )
+        self.assertEqual(first, reopened.merge_verified_candidates(payload))
+        self.assertEqual(len(reopened_store.history("fact")), 3)
+
     def test_new_operation_id_is_a_distinct_intent(self):
         a = self.create("kernel-a", "task-4:candidate-a")
         b = self.create("kernel-b", "task-4:candidate-b")
