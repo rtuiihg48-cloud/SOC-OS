@@ -136,9 +136,12 @@ describe("audit chain database integration", () => {
     const tenantId = 999_005;
     await client.query("ALTER TABLE audit_records ADD CONSTRAINT audit_failure_test CHECK (false) NOT VALID");
     try {
-      await expect(tx.transaction(async (protectedTx: any) => {
-        await appendAudit(protectedTx, { tenantId, principal, action: "protected:write", targetType: "event", targetId: "1", decision: "COMMITTED", reasonCode: "TEST", correlationId: "failure" });
+      await client.query("SAVEPOINT protected_write");
+      await expect(appendAudit(tx, {
+        tenantId, principal, action: "protected:write", targetType: "event", targetId: "1",
+        decision: "COMMITTED", reasonCode: "TEST", correlationId: "failure",
       })).rejects.toThrow();
+      await client.query("ROLLBACK TO SAVEPOINT protected_write");
       const head = await client.query("SELECT * FROM audit_chain_heads WHERE partition_key = $1", [`tenant:${tenantId}`]);
       expect(head.rowCount).toBe(0);
     } finally {
