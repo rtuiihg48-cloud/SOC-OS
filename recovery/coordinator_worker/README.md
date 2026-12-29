@@ -26,6 +26,9 @@ The existing worker signs the content and metadata supplied to it. It does not i
 
 ## Cross-database crash recovery
 
+The real archived Candidate Store / Data Service crash-window reproduction is documented in [CANDIDATE_STORE_CRASH_WINDOW_AUDIT.md](CANDIDATE_STORE_CRASH_WINDOW_AUDIT.md). Repeating an identical merge created versions 3 and 4; replaying an ambiguous Data Service request remained pending and failed closed. This confirms the cross-database gap in the archived implementation.
+
+
 Deterministic defect reproductions for lost merge responses and post-response Coordinator interruption are documented in [CRASH_RECOVERY_REPRODUCTION.md](CRASH_RECOVERY_REPRODUCTION.md) and implemented in `tests/test_crash_recovery_gaps.py`. These tests intentionally assert duplicate side effects to expose the current unsafe replay behavior; they are not a passing safety guarantee.
 
 
