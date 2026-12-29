@@ -1,0 +1,114 @@
+diff --git a/pke_runtime/coordinator_client.py b/pke_runtime/coordinator_client.py
+index 48b27e5..0f22356 100644
+--- a/pke_runtime/coordinator_client.py
++++ b/pke_runtime/coordinator_client.py
+@@ -1,6 +1,7 @@
+ """One-shot CLI for the separately authenticated PKE Coordinator principal."""
+ from __future__ import annotations
+ import argparse
++import uuid
+ import json
+ import re
+ import sys
+@@ -35,8 +36,11 @@ def main(argv=None) -> int:
+         raise ValueError("invalid task_id")
+     if task["operation"] not in _ALLOWED or not isinstance(task["payload"], dict):
+         raise ValueError("unsupported coordinator operation")
+-    result = call_service(args.socket, task["operation"], task["payload"],
+-                          request_id=f"coordinator-{task['task_id']}")
++    payload = dict(task["payload"])
++    if task["operation"] == "merge_verified_candidates":
++        payload.setdefault("operation_id", f"pke-merge:{task['task_id']}")
++    result = call_service(args.socket, task["operation"], payload,
++                          request_id=f"coordinator-{uuid.uuid4().hex}")
+     sys.stdout.write(json.dumps({"status": "completed", "task_id": task["task_id"],
+                                  "operation": task["operation"], "result": result},
+                                 sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+diff --git a/pke_runtime/data_service.py b/pke_runtime/data_service.py
+index 0afd7a9..daa0357 100644
+--- a/pke_runtime/data_service.py
++++ b/pke_runtime/data_service.py
+@@ -18,7 +18,7 @@ install_minimal_era_core_namespace()
+ from era_core.persistent_knowledge_evolution import PersistentKnowledgeEvolution
+ from era_core.pke_knowledge_graph import VersionedKnowledgeGraph
+ from pke_ed25519_evidence import Ed25519EvidenceVerifier
+-from pke_repository_service import PKERepositoryFacade
++from pke_idempotent_repository import PKEIdempotentRepositoryFacade
+ from pke_secure_graph_writer import SecureGraphWriter
+ from pke_recovery_coordinator import PKERecoveryCoordinator
+ from pke_service_bundle import build_pke_handlers, build_dual_kernel_service_policy
+@@ -99,7 +99,7 @@ def build_service(config: dict) -> PKEDataService:
+     keys = {issuer: _load_trust_key(path) for issuer, path in config["trust_keys"].items()}
+     verifier = Ed25519EvidenceVerifier(keys, max_age_s=config["max_evidence_age_s"],
+                                        clock_skew_s=config["clock_skew_s"])
+-    repository = PKERepositoryFacade(PersistentKnowledgeEvolution(config["candidate_db"]), verifier)
++    repository = PKEIdempotentRepositoryFacade(PersistentKnowledgeEvolution(config["candidate_db"]), verifier)
+     graph = VersionedKnowledgeGraph(config["graph_db"])
+     graph_writer = SecureGraphWriter(graph, verifier)
+     recovery = PKERecoveryCoordinator(repository, graph_writer, config["coordinator_journal"])
+diff --git a/pke_runtime/kernel_worker.py b/pke_runtime/kernel_worker.py
+index 2349be9..c53c229 100644
+--- a/pke_runtime/kernel_worker.py
++++ b/pke_runtime/kernel_worker.py
+@@ -120,12 +120,12 @@ def execute_task(task: dict[str, Any], *, kernel_id: str, private_key: Ed25519PrivateKey
+                      "provenance_hash": hashlib.sha256(canonical_json(task["provenance"]).encode("utf-8")).hexdigest()},
+             private_key=private_key,
+         )
+-        payload = {"artifact_id": task["artifact_id"], "kernel_id": kernel_id,
++        payload = {"operation_id": f"pke-candidate:{task_id}", "artifact_id": task["artifact_id"], "kernel_id": kernel_id,
+                    "contour_id": task["contour_id"], "content": task["content"],
+                    "provenance": task["provenance"], "evidence": [evidence],
+                    "confidence": float(confidence), "contradictions": []}
+         result = call_service(socket_path, "create_verified_candidate", payload,
+-                              request_id=f"worker-{task_id}")
++                              request_id=f"worker-{__import__('uuid').uuid4().hex}")
+         return {"task_id": task_id, "kernel_id": kernel_id, "status": "completed", "candidate": result}
+ 
+     if operation == "attest_graph":
+diff --git a/test_pke_data_service_runtime.py b/test_pke_data_service_runtime.py
+index dc86841..4f33d05 100644
+--- a/test_pke_data_service_runtime.py
++++ b/test_pke_data_service_runtime.py
+@@ -143,10 +143,17 @@ class DataServiceRuntimeTests(unittest.TestCase):
+                         "contour_id": "x", "min_confidence": 0.5}}) + "\n").encode())
+                 self.assertNotEqual(denied.returncode, 0)
+ 
++                merge_payload = {"operation_id": "pke-merge:merge-dual-stable", "sources": [
++                    {"artifact_id": "dual-kernel-fact", "version": 1},
++                    {"artifact_id": "dual-kernel-fact", "version": 2}],
++                    "contour_id": "contour-ab", "min_confidence": 0.8}
+                 merged = run_coordinator({"task_id": "merge-dual-1", "operation": "merge_verified_candidates",
+-                    "payload": {"sources": [{"artifact_id": "dual-kernel-fact", "version": 1},
+-                                                {"artifact_id": "dual-kernel-fact", "version": 2}],
+-                                "contour_id": "contour-ab", "min_confidence": 0.8}})
++                    "payload": merge_payload})
++                # Simulate retry after response loss: new transport/task request, same durable operation ID.
++                replayed = run_coordinator({"task_id": "merge-dual-1-retry", "operation": "merge_verified_candidates",
++                    "payload": merge_payload})
++                self.assertEqual(merged, replayed)
++                self.assertEqual(merged["version"], 3)
+                 self.assertEqual(merged["kernel_id"], "kernel-ab")
+                 candidate_ref = {"artifact_id": merged["artifact_id"], "version": merged["version"]}
+                 candidate = run_coordinator({"task_id": "read-merged-1", "operation": "read_candidate",
+diff --git a/test_pke_kernel_worker.py b/test_pke_kernel_worker.py
+index e0e2e14..2a4f069 100644
+--- a/test_pke_kernel_worker.py
++++ b/test_pke_kernel_worker.py
+@@ -24,7 +24,7 @@ if "era_core" not in sys.modules:
+ 
+ from era_core.persistent_knowledge_evolution import PersistentKnowledgeEvolution
+ from pke_ed25519_evidence import Ed25519EvidenceVerifier
+-from pke_repository_service import PKERepositoryFacade
++from pke_idempotent_repository import PKEIdempotentRepositoryFacade
+ from pke_data_service import PKEDataService, ServicePolicy
+ from pke_runtime.kernel_worker import WorkerError, execute_task, submit_task
+ 
+@@ -38,7 +38,7 @@ class KernelWorkerRuntimeTests(unittest.TestCase):
+         self.private = Ed25519PrivateKey.generate()
+         self.public = self.private.public_key()
+         self.verifier = Ed25519EvidenceVerifier({"kernel-a": self.public}, max_age_s=3600)
+         self.store = PersistentKnowledgeEvolution(self.root / "candidate.sqlite")
+-        self.repo = PKERepositoryFacade(self.store, self.verifier)
++        self.repo = PKEIdempotentRepositoryFacade(self.store, self.verifier)
+         self.sock = self.root / "data.sock"
+         uid = os.getuid()

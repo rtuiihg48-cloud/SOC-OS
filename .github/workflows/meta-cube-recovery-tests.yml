@@ -1,9 +1,10 @@
-name: META-CUBE recovery tests
+name: META-CUBE recovery and Coordinator tests
 
 on:
   push:
     branches:
       - recovery/meta-cube-restore-2026-12-29
+      - codex/pke-coordinator-lifecycle-2026-12-29
   pull_request:
     branches:
       - main
@@ -16,7 +17,7 @@ jobs:
     name: META-CUBE service tests (Replit-independent)
     runs-on: ubuntu-latest
     steps:
-      - name: Check out recovery branch
+      - name: Check out branch under test
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -31,6 +32,19 @@ jobs:
 
       - name: Run recovered HYDRA and PKE recovery tests
         run: python -m pytest -q recovery/tests
+
+      - name: Run Coordinator Worker tests
+        env:
+          PYTHONPATH: recovery/coordinator_worker
+        run: python -m pytest -q recovery/coordinator_worker/tests
+
+      - name: Compile Coordinator Worker
+        env:
+          PYTHONPATH: recovery/coordinator_worker
+        run: python -m compileall -q recovery/coordinator_worker
+
+      - name: Verify Coordinator systemd unit
+        run: systemd-analyze verify recovery/coordinator_worker/deploy/systemd/pke-coordinator.service
 
       - name: Run META-CUBE service tests without Replit or PostgreSQL
         working-directory: services/meta-cube

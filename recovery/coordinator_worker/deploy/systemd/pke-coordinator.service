@@ -1,0 +1,40 @@
+[Unit]
+Description=META-CUBE PKE Coordinator local IPC ingress and durable task journal
+After=local-fs.target pke-data-service.service pke-kernel-a.service pke-kernel-b.service
+Wants=pke-data-service.service pke-kernel-a.service pke-kernel-b.service
+
+[Service]
+Type=simple
+User=pke-coordinator
+Group=pke-coordinator
+SupplementaryGroups=pke-data-clients pke-coordinator-clients
+WorkingDirectory=/opt/meta-cube/app
+Environment=PYTHONPATH=/opt/meta-cube/app/recovery/coordinator_worker
+EnvironmentFile=/etc/pke/coordinator.env
+ExecStart=/usr/bin/python3 -m coordinator_worker --socket /run/pke-coordinator/coordinator.sock --journal /var/lib/pke-coordinator/tasks.sqlite3 --socket-gid ${PKE_SOCKET_GID} --submit-uids ${PKE_SUBMIT_UIDS} --read-uids ${PKE_READ_UIDS} --data-socket ${PKE_DATA_SOCKET} --kernel-a-socket ${PKE_KERNEL_A_SOCKET} --kernel-b-socket ${PKE_KERNEL_B_SOCKET} --workers ${PKE_WORKERS}
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+UMask=0007
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+StateDirectory=pke-coordinator
+StateDirectoryMode=0700
+RuntimeDirectory=pke-coordinator
+RuntimeDirectoryMode=0750
+RuntimeDirectoryGroup=pke-data-clients
+ReadWritePaths=/var/lib/pke-coordinator /run/pke-coordinator
+
+[Install]
+WantedBy=multi-user.target
