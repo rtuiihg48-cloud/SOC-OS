@@ -1,24 +1,38 @@
-# PKE Coordinator Worker — additive lifecycle scaffold
+# PKE Coordinator Worker — additive lifecycle and orchestration scaffold
 
 Adds a durable task-ingress boundary without modifying STEP7 or existing recovery imports.
 
-Implemented: SQLite WAL/FULL task journal, immutable payload hash, idempotent task IDs, optimistic state-version checks, append-only event triggers, explicit lifecycle transitions, nonterminal recovery enumeration, Linux Unix socket with SO_PEERCRED UID allowlists, bounded request size, safe stale-socket handling, and a hardened systemd service template.
+## Implemented in this branch
+
+- SQLite WAL/FULL task journal, immutable payload hash, idempotent task IDs, optimistic state-version checks and append-only event audit.
+- Explicit lifecycle transitions, nonterminal recovery enumeration and bounded Linux Unix-socket ingress authenticated with `SO_PEERCRED`.
+- `PKECoordinatorRuntime`: orchestration adapter for the existing PKE worker and Data Service client APIs. It sequences dual candidate submission, verified merge, merged-candidate readback, dual graph attestations, same-subject verification and saga publication.
+- Adapter tests with injected transports, including a fail-closed test for mismatched graph attestation subjects.
+- Dedicated systemd unit template. Its environment file and identity allowlists are intentionally host-provisioned.
 
 Lifecycle: RECEIVED → VALIDATED → QUEUED → DISPATCHED → EXECUTING → EVIDENCE_PENDING → MERGING → PUBLISHING → VERIFIED. Rejected, failed, cancelled and recovery-required states are explicit.
 
-## Integration boundary
+## Blocking integration issue — worker IPC
 
-This is not yet the fully integrated PKE Coordinator runtime. It does not invoke PKERecoveryCoordinator, dispatch Kernel A/B, collect attestations, merge candidates or publish graph snapshots. Those interfaces must be wired against the exact PKE_WORKING_RUNTIME_INTEGRATION source package and tested end-to-end. That ZIP was not present in the GitHub recovery tree, and the connected Replit search returned no accessible apps during this work.
+The orchestration adapter is implemented, but it cannot yet be deployed against the archived runtime: current Kernel Worker sockets are mode `0600`, accept only their own effective UID, and live below `0700` kernel-specific runtime directories. The Coordinator has a distinct UID. The adapter therefore has no authorized path to dispatch work to Kernel A/B.
 
-The socket exposes submit/status only. Lifecycle transitions remain an internal trusted API; do not grant worker UIDs direct state-transition authority. UID allowlists and socket GID are mandatory EnvironmentFile values and must be derived from host-specific identity preflight, not guessed.
+See [INTEGRATION_GAP_AUDIT.md](INTEGRATION_GAP_AUDIT.md) for the source-backed finding and the required narrow DAC + `SO_PEERCRED` bridge. Do not weaken the peer-UID check or make worker sockets world-accessible. The bridge must allow exactly the Coordinator UID and the local worker UID, while denying the peer kernel, Data Service and unrelated UIDs.
+
+The exact `PKE_WORKING_RUNTIME_INTEGRATION_2026-12-29.zip` was located in the user's Library and its ZIP CRC was validated. Its targeted Coordinator / Saga / Data Service / real-integration suite passed 32 tests in the isolated review environment. However, that source package has not yet been staged into this GitHub branch, and the new adapter's default imports require it at the reviewed application path.
+
+## Functional boundary
+
+The existing worker signs the content and metadata supplied to it. It does not independently derive or truth-check the knowledge claim. This adapter automates the signed candidate/merge/attestation/publication workflow; it does not yet implement autonomous knowledge reasoning or source-quality scoring.
+
+## Host and deployment boundary
+
+The systemd template is not a deployment approval. `/etc/pke/coordinator.env`, UID/GID values, package/virtualenv paths, socket ACLs, filesystem semantics and MAC policy must be validated on the actual Linux host. No target-host identity, service, file or permission has been changed. No service has been installed, enabled or started.
 
 ## Local validation
 
 Run from repository root:
 ```bash
-python -m pytest -q recovery/coordinator_worker/tests
-python -m compileall -q recovery/coordinator_worker
+PYTHONPATH=recovery/coordinator_worker python -m pytest -q recovery/coordinator_worker/tests
+PYTHONPATH=recovery/coordinator_worker python -m compileall -q recovery/coordinator_worker
 systemd-analyze verify recovery/coordinator_worker/deploy/systemd/pke-coordinator.service
 ```
-
-Not installed. Do not enable this unit until the PKE runtime adapter, host UID/GID, filesystem, venv/package path and enforcing MAC policy have been validated.
