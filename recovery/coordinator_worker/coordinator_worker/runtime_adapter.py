@@ -59,6 +59,15 @@ class PKECoordinatorRuntime:
     def _worker(self,kernel,task):
         return self.worker_submit(self.kernel_sockets[kernel],task)
 
+    def _operation(self, task_id, operation_id, operation, request, invoke):
+        receipt, _created = self.journal.begin_operation(
+            task_id, operation_id, operation, request
+        )
+        if receipt["status"] == "COMPLETED":
+            return receipt["result"]
+        result = invoke()
+        return self.journal.complete_operation(task_id, operation_id, result)
+
     def execute(self,task_id,payload):
         self._validate(task_id,payload)
         rec,created=self.journal.submit(task_id,payload,self.actor_uid)
@@ -78,21 +87,26 @@ class PKECoordinatorRuntime:
             rec=self._advance(rec,TaskState.EXECUTING)
             candidates={}
             for kernel,short,contour in (("kernel-a","ka",payload["kernel_a_contour_id"]),("kernel-b","kb",payload["kernel_b_contour_id"])):
-                result=self._worker(kernel,{"task_id":f"{task_id}.{short}.candidate","operation":"create_candidate",
+                worker_task={"task_id":f"{task_id}.{short}.candidate","operation":"create_candidate",
                     "artifact_id":payload["artifact_id"],"contour_id":contour,"content":payload["content"],
-                    "provenance":payload["provenance"],"confidence":payload["confidence"]})
+                    "provenance":payload["provenance"],"confidence":payload["confidence"]}
+                result=self._operation(task_id,f"pke-candidate:{worker_task['task_id']}",
+                    "kernel:create_candidate",worker_task,lambda:self._worker(kernel,worker_task))
                 candidate=result.get("candidate") if isinstance(result,dict) else None
                 if not isinstance(candidate,dict) or candidate.get("kernel_id")!=kernel or candidate.get("artifact_id")!=payload["artifact_id"]:
                     raise CoordinatorRuntimeError(f"{kernel} returned an invalid candidate response")
                 candidates[kernel]=candidate
             rec=self._advance(rec,TaskState.EVIDENCE_PENDING,{"candidate_versions":{k:v["version"] for k,v in candidates.items()}})
             rec=self._advance(rec,TaskState.MERGING)
-            merged=self._data(task_id,"merge_verified_candidates",{"operation_id":f"pke-merge:{task_id}","sources":[
+            merge_payload={"operation_id":f"pke-merge:{task_id}","sources":[
                 {"artifact_id":payload["artifact_id"],"version":candidates["kernel-a"]["version"]},
                 {"artifact_id":payload["artifact_id"],"version":candidates["kernel-b"]["version"]}],
-                "merged_kernel_id":"kernel-ab","contour_id":payload["merged_contour_id"],"min_confidence":payload["min_confidence"]},"merge")
+                "merged_kernel_id":"kernel-ab","contour_id":payload["merged_contour_id"],"min_confidence":payload["min_confidence"]}
+            merged=self._operation(task_id,merge_payload["operation_id"],"data:merge_verified_candidates",
+                merge_payload,lambda:self._data(task_id,"merge_verified_candidates",merge_payload,"merge"))
             ref={"artifact_id":payload["artifact_id"],"version":merged["version"]}
-            stored=self._data(task_id,"read_candidate",ref,"read-merged")
+            stored=self._operation(task_id,f"pke-read-merged:{task_id}","data:read_candidate",ref,
+                lambda:self._data(task_id,"read_candidate",ref,"read-merged"))
             candidate_hash=stored.get("content_hash")
             if not isinstance(candidate_hash,str) or not re.fullmatch(r"[0-9a-f]{64}",candidate_hash):
                 raise CoordinatorRuntimeError("merged candidate has no valid content hash")
@@ -101,19 +115,23 @@ class PKECoordinatorRuntime:
             evidence_ids={"kernel-a":f"graph-{task_id}-a","kernel-b":f"graph-{task_id}-b"}
             attestations=[]; subject_hash=None
             for kernel,short in (("kernel-a","ka"),("kernel-b","kb")):
-                att=self._worker(kernel,{"task_id":f"{task_id}.{short}.attest","operation":"attest_graph",
+                worker_task={"task_id":f"{task_id}.{short}.attest","operation":"attest_graph",
                     "operation_id":operation_id,"candidate_ref":ref,"candidate_content_hash":candidate_hash,
                     "graph_id":payload["graph_id"],"nodes":payload["nodes"],"edges":payload["edges"],
-                    "provenance":provenance,"evidence_ids":evidence_ids})
+                    "provenance":provenance,"evidence_ids":evidence_ids}
+                att=self._operation(task_id,f"pke-attest:{task_id}:{kernel}","kernel:attest_graph",
+                    worker_task,lambda:self._worker(kernel,worker_task))
                 if not isinstance(att,dict) or not isinstance(att.get("evidence"),dict) or not isinstance(att.get("subject_hash"),str):
                     raise CoordinatorRuntimeError(f"{kernel} returned an invalid graph attestation")
                 if subject_hash is not None and att["subject_hash"]!=subject_hash:
                     raise CoordinatorRuntimeError("kernel graph attestations do not bind the same subject")
                 subject_hash=att["subject_hash"]; attestations.append(att["evidence"])
             rec=self._advance(rec,TaskState.PUBLISHING,{"candidate_ref":ref,"graph_subject_hash":subject_hash})
-            published=self._data(task_id,"publish_candidate_graph",{"candidate_ref":ref,"graph_payload":{
+            publish_payload={"candidate_ref":ref,"graph_payload":{
                 "operation_id":operation_id,"graph_id":payload["graph_id"],"nodes":payload["nodes"],
-                "edges":payload["edges"],"provenance":provenance,"evidence":attestations}},"publish")
+                "edges":payload["edges"],"provenance":provenance,"evidence":attestations}}
+            published=self._operation(task_id,f"pke-publish:{task_id}","data:publish_candidate_graph",
+                publish_payload,lambda:self._data(task_id,"publish_candidate_graph",publish_payload,"publish"))
             return self.journal.transition(task_id,rec.version,TaskState.VERIFIED,self.actor_uid,
                 detail={"published":True,"graph_id":payload["graph_id"]},result=published)
         except Exception as exc:
