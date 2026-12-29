@@ -140,7 +140,7 @@ class ChallengeDirectory:
             nonce,wid,tenant,kernel,tid,ttype,ih,abi,issued,consumed,pub,active,wkernel,wtenant = row
             expected = (result.nonce,result.node_id,result.tenant_id,result.kernel_id,result.task_id,
                         result.task_type,result.input_hash,result.task_abi_version)
-            if (consumed or now-issued > max_age or issued > now or
+            if (consumed or now-issued > max_age or issued > now or result.status != "completed" or
                 expected != (nonce,wid,tenant,kernel,tid,ttype,ih,abi) or not active or
                 (wkernel,wtenant) != (kernel,tenant) or result.abi_version != ABI):
                 raise PermissionError("challenge replay, expiry, identity or context mismatch")
@@ -195,7 +195,8 @@ class ChallengeAwareQuorumScheduler:
     def execute(self, task):
         tenant = task.tenant_id
         registered = set(self.directory.active_workers(self.kernel_id,tenant))
-        eligible = {s.profile.node_id for s in self.ars.eligible(task) if s.profile.node_id in registered}
+        eligible = {s.profile.node_id for s in self.ars.eligible(task)
+                    if s.profile.node_id in registered and s.worker.enabled}
         if len(eligible) < self.required_workers:
             raise RuntimeError("insufficient eligible registered workers for quorum")
         results = []
