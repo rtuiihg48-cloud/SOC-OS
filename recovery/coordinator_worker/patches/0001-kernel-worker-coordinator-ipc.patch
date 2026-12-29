@@ -36,13 +36,17 @@
 @@ -229,7 +248,11 @@
                  raise WorkerError("worker socket path changed during stale-socket check")
              os.unlink(listen_path)
-         srv.bind(listen_path)
+-        srv.bind(listen_path)
 -        os.chmod(listen_path, 0o600)
-+        if coordinator_uid is None:
-+            os.chmod(listen_path, 0o600)
-+        else:
++        socket_mode = 0o600 if coordinator_uid is None else 0o660
++        old_umask = os.umask((~socket_mode) & 0o777)
++        try:
++            srv.bind(listen_path)
++        finally:
++            os.umask(old_umask)
++        if coordinator_uid is not None:
 +            os.chown(listen_path, -1, socket_gid)
-+            os.chmod(listen_path, 0o660)
++            os.chmod(listen_path, socket_mode)
          srv.listen(8)
          srv.settimeout(1.0)
          while not stop_event.is_set():
