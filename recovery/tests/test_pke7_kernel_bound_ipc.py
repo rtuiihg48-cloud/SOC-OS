@@ -5,9 +5,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"library-imports"/"PKE_STEP7"/"adapters"))
-from worker_attestation import WorkerAttestationDirectory,WorkerAttestedRuntime,public_key_bytes
-from kernel_bound_ipc import KernelBoundIPCAdapter,WorkerCredential
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"library-imports"/"PKE_STEP7"))
+from adapters.worker_attestation import WorkerAttestationDirectory,WorkerAttestedRuntime,public_key_bytes
+from adapters.kernel_bound_ipc import KernelBoundIPCAdapter,WorkerCredential
 
 
 class FakeARS:
