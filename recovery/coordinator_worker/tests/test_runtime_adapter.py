@@ -68,7 +68,7 @@ def test_recovery_reuses_completed_candidate_receipts(tmp_path):
             if counts["merge"]==1:
                 raise TimeoutError("simulated response loss after Candidate Store commit")
             return {"artifact_id":"fact-1","version":3}
-        if op=="read_candidate": return {"content_hash":"b"*64}
+        if op=="read_candidate": return {"artifact_id":"fact-1","version":3,"content_hash":"b"*64}
         if op=="publish_candidate_graph": return {"graph_id":"graph-1","version":1}
         raise AssertionError(op)
     journal=TaskJournal(tmp_path/"recovery.sqlite")
