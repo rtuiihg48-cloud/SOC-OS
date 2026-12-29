@@ -7,6 +7,7 @@ DECLARE
   latest_version integer;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    PERFORM pg_advisory_xact_lock(hashtext(NEW.tenant_id::text || ':' || NEW.node_id));
     SELECT MAX(key_version) INTO latest_version
       FROM node_exchange_nodes
       WHERE tenant_id = NEW.tenant_id AND node_id = NEW.node_id;
@@ -20,6 +21,8 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext(NEW.tenant_id::text || ':' || NEW.node_id));
 
   IF NEW.tenant_id <> OLD.tenant_id
     OR NEW.node_id <> OLD.node_id
