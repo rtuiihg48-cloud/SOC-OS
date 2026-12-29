@@ -1,6 +1,6 @@
 --- a/pke_runtime/kernel_worker.py
 +++ b/pke_runtime/kernel_worker.py
-@@ -196,11 +196,29 @@
+@@ -196,11 +196,30 @@
      conn.sendall(raw)
  
  
@@ -33,7 +33,7 @@
      parent = Path(listen_path).parent
      if not parent.is_dir():
          raise WorkerError("worker runtime directory is unavailable")
-@@ -229,7 +247,13 @@
+@@ -229,7 +247,12 @@
                  raise WorkerError("worker socket path changed during stale-socket check")
              os.unlink(listen_path)
          srv.bind(listen_path)
@@ -57,7 +57,7 @@
                          raise WorkerError("task peer UID is not authorized")
                      raw = _read_socket_line(conn)
                      task = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_pairs,
-@@ -301,7 +326,11 @@
+@@ -301,5 +326,7 @@
      parser = argparse.ArgumentParser(prog="pke-kernel-worker")
      parser.add_argument("--socket", required=True, help="trusted Data Service socket")
      parser.add_argument("--credential-name", default="evidence.key")
@@ -66,7 +66,7 @@
 +    parser.add_argument("--coordinator-uid", type=int, help="exact Coordinator UID; requires --socket-gid")
 +    parser.add_argument("--socket-gid", type=int, help="dedicated socket group; requires --coordinator-uid")
      args = parser.parse_args(argv)
-@@ -315,7 +344,8 @@
+@@ -315,4 +344,5 @@
          signal.signal(signal.SIGINT, lambda _signum, _frame: stop_event.set())
          serve_tasks(args.listen, kernel_id=normalized_id, private_key=key,
 -                    data_socket_path=args.socket, stop_event=stop_event)
@@ -75,35 +75,35 @@
          return 0
 --- a/deploy/systemd/pke-kernel-a.service
 +++ b/deploy/systemd/pke-kernel-a.service
-@@ -8,8 +8,8 @@
+@@ -8,5 +8,5 @@
  LoadCredential=evidence.key:/var/lib/pke/keys/kernel-a.ed25519
  Type=simple
  User=pke-kernel-a
 -Group=pke-kernel-a
 +Group=pke-coordinator-clients
  SupplementaryGroups=pke-data-clients
-@@ -44,7 +44,7 @@
+@@ -44,3 +44,3 @@
  InaccessiblePaths=/var/lib/pke/kernel-b /run/pke/kernel-b /etc/pke/kernel-b.json /var/lib/pke/keys
  RuntimeDirectory=pke/kernel-a
 -RuntimeDirectoryMode=0700
 +RuntimeDirectoryMode=0750
 --- a/deploy/systemd/pke-kernel-b.service
 +++ b/deploy/systemd/pke-kernel-b.service
-@@ -8,8 +8,8 @@
+@@ -8,5 +8,5 @@
  LoadCredential=evidence.key:/var/lib/pke/keys/kernel-b.ed25519
  Type=simple
  User=pke-kernel-b
 -Group=pke-kernel-b
 +Group=pke-coordinator-clients
  SupplementaryGroups=pke-data-clients
-@@ -44,7 +44,7 @@
+@@ -44,3 +44,3 @@
  InaccessiblePaths=/var/lib/pke/kernel-a /run/pke/kernel-a /etc/pke/kernel-a.json /var/lib/pke/keys
  RuntimeDirectory=pke/kernel-b
 -RuntimeDirectoryMode=0700
 +RuntimeDirectoryMode=0750
 --- a/deploy/config/kernel-a.json.example
 +++ b/deploy/config/kernel-a.json.example
-@@ -8,7 +8,11 @@
+@@ -8,5 +8,7 @@
      "--credential-name",
      "evidence.key",
      "--listen",
@@ -114,7 +114,7 @@
    ],
 --- a/deploy/config/kernel-b.json.example
 +++ b/deploy/config/kernel-b.json.example
-@@ -8,7 +8,11 @@
+@@ -8,5 +8,7 @@
      "--credential-name",
      "evidence.key",
      "--listen",
@@ -125,7 +125,7 @@
    ],
 --- a/deploy/install_pke_isolation.sh
 +++ b/deploy/install_pke_isolation.sh
-@@ -23,11 +23,14 @@
+@@ -23,8 +23,11 @@
    exit 0
  fi
  install -d -o root -g root -m 0755 /etc/pke /etc/pke/trust /usr/local/libexec /opt/meta-cube
@@ -142,14 +142,14 @@
 +    groupadd --system --gid "$gid" "$name"
 +  fi
 +done
-@@ -35,7 +38,7 @@
+@@ -35,5 +38,5 @@
    else
      useradd --system --uid "$uid" --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$name"
    fi
 -  usermod -a -G pke-data-clients "$name"
 +  usermod -a -G pke-data-clients,pke-coordinator-clients "$name"
  done
-@@ -43,8 +46,8 @@
+@@ -43,5 +46,5 @@
    useradd --system --uid 61004 --gid pke-data-clients --home-dir /nonexistent --shell /usr/sbin/nologin pke-data-service
  fi
  install -o root -g root -m 0755 "$ROOT/deploy/bin/pke-kernel-launcher.py" /usr/local/libexec/pke-kernel-launcher.py
@@ -157,7 +157,7 @@
 -install -d -o pke-kernel-b -g pke-kernel-b -m 0700 /var/lib/pke/kernel-b /run/pke/kernel-b
 +install -d -o pke-kernel-a -g pke-kernel-a -m 0700 /var/lib/pke/kernel-a
 +install -d -o pke-kernel-b -g pke-kernel-b -m 0700 /var/lib/pke/kernel-b
-@@ -61,8 +64,10 @@
+@@ -61,5 +64,7 @@
  systemctl daemon-reload
  systemd-analyze verify /etc/systemd/system/pke-kernel-a.service /etc/systemd/system/pke-kernel-b.service /etc/systemd/system/pke-data-service.service
  cat <<EOF
@@ -169,7 +169,7 @@
 +Services are NOT enabled or started. Provision both Ed25519 private keys under
 --- a/recovery/coordinator_worker/deploy/systemd/pke-coordinator.service
 +++ b/recovery/coordinator_worker/deploy/systemd/pke-coordinator.service
-@@ -8,7 +8,7 @@
+@@ -8,5 +8,5 @@
  Type=simple
  User=pke-coordinator
  Group=pke-coordinator
