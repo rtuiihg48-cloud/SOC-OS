@@ -67,3 +67,12 @@ def test_memory_storage_is_idempotent_and_tenant_scoped(tmp_path):
     assert memory.get_verified_result("task-1",tenant_id="tenant-a")["result"]==result
     with pytest.raises(PermissionError):
         memory.get_verified_result("task-1",tenant_id="tenant-b")
+
+def test_secure_runner_requires_both_kernel_identities(tmp_path):
+    from era_core import SecureKernelTaskRunner
+    orch,_=setup(tmp_path)
+    with pytest.raises(ValueError,match="both kernel"):
+        SecureKernelTaskRunner(orch,object(),{"kernel-a":"token"},tenant_id="tenant-a")
+    with pytest.raises(ValueError,match="positive"):
+        SecureKernelTaskRunner(orch,object(),{"kernel-a":"a","kernel-b":"b"},
+            tenant_id="tenant-a",task_timeout_s=0)
