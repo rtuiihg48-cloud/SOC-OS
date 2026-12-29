@@ -9,11 +9,12 @@ from fastapi.testclient import TestClient
 
 from meta_cube.api import create_app
 from meta_cube.store import FileStore
+from meta_cube.models import EventRequest, ExecutionStatus, StepSpec
 from test_worker import InitiallyDownStream
 
 
-def headers(capability: str, idempotency_key: str | None = None) -> dict[str, str]:
-    context = {"tenantId": 1, "principalType": "USER", "principalId": "test",
+def headers(capability: str, idempotency_key: str | None = None, tenant_id: int = 1) -> dict[str, str]:
+    context = {"tenantId": tenant_id, "principalType": "USER", "principalId": "test",
                "capability": capability, "correlationId": "test", "idempotencyKey": idempotency_key}
     encoded = base64.urlsafe_b64encode(json.dumps(context, separators=(",", ":")).encode()).decode().rstrip("=")
     return {"x-meta-cube-context": encoded,
@@ -89,6 +90,64 @@ def test_checkpoint_projection_is_per_completed_step(tmp_path, monkeypatch):
         assert rows[0]["executionId"] == execution_id
         assert rows[0]["completedSteps"] == ["first"]
         assert rows[0]["state"]["output"] == {"payload": {"x": 1}, "dependencies": {}}
+
+
+def test_dlq_listing_pushes_tenant_status_and_limit_into_engine(tmp_path, monkeypatch):
+    monkeypatch.setenv("META_CUBE_INTERNAL_SECRET", "test-internal-secret")
+    with TestClient(create_app(tmp_path / "state.json")) as client:
+        engine = client.app.state.engine
+        for tenant_id, suffix in ((1, "one"), (1, "two"), (2, "other")):
+            engine.submit(EventRequest(
+                name=f"failed-{suffix}", tenant_id=tenant_id,
+                steps=[StepSpec(id="broken", action="fail")], max_attempts=1,
+            ))
+        calls = []
+        original_list = engine.list
+
+        def tracked_list(*args, **kwargs):
+            calls.append(kwargs.copy())
+            return original_list(*args, **kwargs)
+
+        engine.list = tracked_list
+        response = client.get("/v1/dlq", params={"limit": 1},
+                              headers=headers("execution:dlq:operate"))
+        assert response.status_code == 200
+        assert len(response.json()) == 1
+        assert calls == [{"tenant_id": 1, "status": ExecutionStatus.DEAD_LETTER, "limit": 1}]
+
+
+def test_global_checkpoint_listing_is_tenant_scoped_with_one_store_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("META_CUBE_INTERNAL_SECRET", "test-internal-secret")
+    with TestClient(create_app(tmp_path / "state.json")) as client:
+        body = {"name": "checkpoint", "payload": {}, "steps": ["one"],
+                "maxRetries": 0, "idempotencyKey": "tenant-one"}
+        first = client.post("/v1/events", json=body,
+                            headers=headers("execution:submit", "tenant-one", tenant_id=1))
+        second_body = {**body, "idempotencyKey": "tenant-two"}
+        second = client.post("/v1/events", json=second_body,
+                             headers=headers("execution:submit", "tenant-two", tenant_id=2))
+        assert first.status_code == second.status_code == 202
+        first_id, second_id = first.json()["id"], second.json()["id"]
+        for execution_id in (first_id, second_id):
+            for _ in range(50):
+                if client.app.state.engine.get(execution_id).status.value == "completed":
+                    break
+                time.sleep(0.01)
+            assert client.app.state.engine.get(execution_id).status.value == "completed"
+
+        store = client.app.state.engine.store
+        original_read = store.read
+        reads = []
+
+        def tracked_read():
+            reads.append(True)
+            return original_read()
+
+        store.read = tracked_read
+        response = client.get("/v1/checkpoints", headers=headers("execution:read", tenant_id=1))
+        assert response.status_code == 200
+        assert {row["executionId"] for row in response.json()} == {first_id}
+        assert len(reads) == 1
 
 
 def test_health_keeps_local_authority_and_exposes_worker_state(tmp_path, monkeypatch):
