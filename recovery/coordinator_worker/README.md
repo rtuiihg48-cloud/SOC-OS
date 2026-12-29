@@ -4,7 +4,7 @@ Adds a durable task-ingress boundary without modifying STEP7 or existing recover
 
 ## Implemented in this branch
 
-- SQLite WAL/FULL task journal, immutable payload hash, idempotent task IDs, optimistic state-version checks and append-only event audit. An additive per-operation ledger now records each external operation's request hash, PENDING/COMPLETED state and exact response before the workflow advances.
+- SQLite WAL task journal with `synchronous=FULL` set on every opened connection, immutable payload hash, idempotent task IDs, optimistic state-version checks and append-only event audit. An additive per-operation ledger now records each external operation's request hash, PENDING/COMPLETED state and exact response before the workflow advances.
 - Explicit lifecycle transitions, nonterminal recovery enumeration and bounded Linux Unix-socket ingress authenticated with `SO_PEERCRED`.
 - `PKECoordinatorRuntime`: orchestration adapter for the existing PKE worker and Data Service client APIs. It sequences dual candidate submission, verified merge, merged-candidate readback, dual graph attestations, same-subject verification and saga publication.
 - Adapter tests with injected transports, including a fail-closed test for mismatched graph attestation subjects.
